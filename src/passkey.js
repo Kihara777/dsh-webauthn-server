@@ -91,17 +91,28 @@ export class PasskeyService {
     // **userHandle 自己生成**：它将成为 `account`，所以不能从邮箱推出来
     // （推导出来的话，同一个人换密钥就会变成两个账号）。
     const userHandle = randomBytes(16).toString('base64url')
-    // **userName 要能指名道姓**（2026-11-27 她定的）：
-    // 作废时 host 会告诉用户「去安全密钥管理器删掉 dsh:ab12cd 这一条」，
-    // 而那个名字就是注册时写进 resident key 的 userName。
-    // 写成 `dsh:<hostId 前6位>` —— 钥匙里那一列直接可读。
-    const label = hostId ? `dsh:${String(hostId).slice(0, 6)}` : (userName ?? 'dsh-remote')
+    // ## 四个字段各归其位（2026-11-27 她定的）
+    //
+    // 她最初想把 `rpID` 当成「服务名」写成 `dsh-remote` —— **浏览器不允许**：
+    // rpID 必须是当前页面的有效域名后缀（或 localhost），否则直接 SecurityError。
+    // 所以「站名」这个语义挪到 `rpName`（只用于显示，不参与校验）。
+    //
+    //     rpName          'DSH Remote'        站名，随便写
+    //     rpID            域名 / localhost     浏览器强制
+    //     userName        hostId              用户看到的「账号名」
+    //     userDisplayName host name           用户一眼认出来的机器名
+    //
+    // 钥匙里读起来是：DSH Remote / harukax / 01JGXQ000000000000000000AA。
+    // **一台 host 就是一个账户**，这正是她要的「主机账户化」。
+    const accountName = hostId ?? userName ?? 'dsh-remote'
     const options = await generateRegistrationOptions({
       rpName: this.rpName,
       rpID: this.rpID,
       userID: Buffer.from(userHandle, 'base64url'),
-      userName: label,
-      userDisplayName: displayName ?? label,
+      userName: accountName,
+      // **host name 进 displayName**：钥匙管理器里显示的就是它。
+      // 没给就退回 hostId —— 宁可难看，也不要空字段（有些管理器会显示「未命名」）。
+      userDisplayName: displayName ?? accountName,
       attestationType: 'none',
       // **必须排除已注册的凭据**，否则同一把钥匙会被注册两次。
       excludeCredentials: [...this.credentials.values()].map((c) => ({ id: c.id })),
@@ -122,7 +133,8 @@ export class PasskeyService {
       expiresAt: Date.now() + CHALLENGE_TTL_MS,
       kind: 'registration',
       userHandle,
-      userName: label,
+      userName: accountName,
+      displayName: displayName ?? accountName,
       hostId,
     })
     return { options, userHandle }
@@ -163,7 +175,14 @@ export class PasskeyService {
     const entry = this.users.get(userHandle) ?? { credentials: [], createdAt: Date.now() }
     entry.credentials.push(id)
     this.users.set(userHandle, entry)
-    return { ok: true, account: `passkey:${userHandle}`, credentialId: id, userName: label, hostId }
+    return {
+      ok: true,
+      account: `passkey:${userHandle}`,
+      credentialId: id,
+      userName: accountName,
+      displayName: displayName ?? accountName,
+      hostId,
+    }
   }
 
   /** ③ 登录开始：生成 challenge，列出允许的凭据。 */
