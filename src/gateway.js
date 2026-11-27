@@ -193,40 +193,55 @@ export class Gateway {
       case 'connect.request':
       case 'connect.accepted':
       case 'connect.rejected':
+      // **这四条必须在这张表里**（2026-11-27）：我只把状态机写进了
+      // `#forwardToPeer`，却忘了入口层也要放行 —— 于是握手帧全被
+      // `UNSUPPORTED_MESSAGE` 挡在门外，而下游逻辑根本没被调用。
+      // 症状是「状态机测试 4 项失败」，但错误信息只说「不支持」，
+      // **看起来像没实现，其实是没接通。**
+      case 'secure.handshake':
+      case 'relay':
+      case 'transport.selected':
       case 'connection.lease.request':
         return this.#forwardToPeer(socket, device, frame)
-      default:
+      // `signal.*` 是前缀匹配，switch 写不出来，单独判。
+      default: {
+        if (frame.type.startsWith('signal.')) return this.#forwardToPeer(socket, device, frame)
         // **认识的 envelope、但中继不处理**：明确回 error，不静默丢。
         // 静默丢会让对端一直等一个永不到来的响应。
         return this.#fail(socket, 'UNSUPPORTED_MESSAGE', frame.type)
+      }
     }
   }
 
   /**
-   * 转发控制帧。
+   * 转发控制帧 —— 按**连接状态机**。
    *
-   * ## 为什么按 connectionId 而不是按设备 id
+   * ## 状态机（照上游 `apps/server/src/gateway.ts`）
    *
-   * 协议里 `connect.request` 的 payload **只有两个字段**：
+   *     connect.request              → pending
+   *     connect.accepted             → accepted
+   *     secure.handshake step=1（client） → handshake
+   *     secure.handshake step=2（host）   → ready
+   *     relay                        → **只在 ready 时转**，且 counter 单调递增
    *
-   *     { hostDeviceId, preferredTransports }
+   * **顺序不能省**：链路上每一帧都在推进或确认某个阶段，中继是唯一能看见
+   * 两侧状态的地方。少了 stage 检查，等于允许「没握手就发数据」——
+   * 而端到端加密的安全性正建立在「未握手的字节不转发」上。
    *
-   * **没有 `connectionId`。** 而 `connect.accepted` 的 schema **要** `connectionId`：
+   * ## 字段名全来自 schema
    *
-   *     { connectionId, webrtcFallbackTimeoutMs, … }
+   *     secure.handshake   { connectionId, targetDeviceId, step, data }
+   *     relay              { connectionId, targetDeviceId, counter, ciphertext }
+   *     transport.selected { connectionId, targetDeviceId, transport, turnNode }
    *
-   * 也就是说：**谁发起、谁知道了什么，是不对称的。**
-   * host 收到请求时手里只有一个连接，回话时得指认「我在回哪一条」——
-   * 那个 id 只能由中继生成并记下来。
-   *
-   * 我先前试着让 client 在请求里带 `connectionId`，**两次都失败**，
-   * 因为 schema 会把未声明的字段**静默剥掉**：发出去有、解回来就没有。
-   * 那两次我都在改测试数据而不是改设计 —— 这就是为什么它看起来像网络问题。
+   * **每个转发帧都自带 `targetDeviceId`** —— 中继不需要自己找对端，
+   * 它只需**验证**这个字段与记录一致（防伪造目标）。
+   * 这比「中继自己猜该给谁」安全得多。
    */
   #forwardToPeer(socket, device, frame) {
     const payload = frame.payload ?? {}
 
-    // ── client 发起：生成会话，记双向映射，转给 host ──────────────
+    // ── 建立连接：生成会话，记双向映射，补 connect.incoming ──────
     if (frame.type === 'connect.request') {
       if (device.role !== 'client') return this.#fail(socket, 'INVALID_MESSAGE', 'connect.request from non-client')
       const hostId = payload.hostDeviceId
@@ -234,20 +249,16 @@ export class Gateway {
       if (host === undefined) return this.#fail(socket, 'HOST_OFFLINE', String(hostId))
 
       const connectionId = crypto.randomUUID()
-      // **一条会话两个方向都要记**：host 回话时按 id 找 client，
-      // client 收 accepted 后也可能要按 id 找 host（回滚流、重连）。
-      this.sessions.set(connectionId, { clientId: device.deviceId, hostId })
+      this.sessions.set(connectionId, {
+        clientId: device.deviceId,
+        hostId,
+        stage: 'pending',
+        // **每端独立的 relay 计数器**：两端各自单调递增，中继分别记。
+        counters: new Map(),
+      })
       host.socket.send(encodeRelayDataFrame(frame))
-      // ⚠️ **不要**把 connectionId 塞进转发的帧里：host 侧 schema 会剥掉它。
-      // host 拿不到 id 是设计使然——它回话时用中继在**回应路径**上给的 id。
-      // 所以中继要额外告诉 host「这次请求的 id 是 X」。
-      // `connect.incoming` 的 schema **字段多且必填**（实测缺一个就抛）：
-      //     connectionId / clientDeviceId / clientIdentityKey /
-      //     authorization / preferredTransports(≥1) / relayEpoch
-      // `clientIdentityKey` 必须是 base64url（32 字节公钥）。
-      // **中继拿不到真实公钥** —— 那是端到端加密的一部分，中继不该有。
-      // 所以这里转发 client 自己在 hello 里带的那份；没有就拒绝，
-      // 而不是编一个假的发过去（假密钥会让 host 的握手失败在更晚、更难查的地方）。
+      // `connect.incoming` 的 schema 字段多且必填；`clientIdentityKey`
+      // **来自设备登记记录**（hello 的 schema 会剥掉这个字段）。
       const identityKey = device.identityKey
       if (typeof identityKey !== 'string') {
         return this.#fail(socket, 'INVALID_MESSAGE', 'client has no identityKey')
@@ -264,29 +275,70 @@ export class Gateway {
       return
     }
 
-    // ── host 回应：按 connectionId 找回发起方 ────────────────────
+    // ── host 回应 ────────────────────────────────────────────────
     if (frame.type === 'connect.accepted' || frame.type === 'connect.rejected') {
       if (device.role !== 'host') return this.#fail(socket, 'INVALID_MESSAGE', `${frame.type} from non-host`)
       const id = payload.connectionId
-      const session = typeof id === 'string' ? this.sessions.get(id) : undefined
-      if (session === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `no session for ${id}`)
-      const client = this.connections.get(session.clientId)
-      if (client === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `client gone: ${session.clientId}`)
+      const link = typeof id === 'string' ? this.sessions.get(id) : undefined
+      if (link === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `no session for ${id}`)
+      const client = this.connections.get(link.clientId)
+      if (client === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `client gone: ${link.clientId}`)
       client.socket.send(encodeRelayDataFrame(frame))
-      // 握手结束时清表，避免长连接下无界增长。
-      this.sessions.delete(id)
-      this.log('connect settled', { connectionId: id, type: frame.type })
+      if (frame.type === 'connect.accepted') link.stage = 'accepted'
+      else this.sessions.delete(id) // 拒绝即结束，没有后续
+      this.log('connect settled', { connectionId: id, type: frame.type, stage: link.stage })
       return
     }
 
-    // ── 其余控制帧：按会话表找另一端 ─────────────────────────────
+    // ── 以下都需要一条已建立的链路 ───────────────────────────────
     const id = payload.connectionId
-    const session = typeof id === 'string' ? this.sessions.get(id) : undefined
-    if (session === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `no session for ${id}`)
-    const otherId = device.role === 'client' ? session.hostId : session.clientId
+    const link = typeof id === 'string' ? this.sessions.get(id) : undefined
+    if (link === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `no session for ${id}`)
+
+    const otherId = device.role === 'client' ? link.hostId : link.clientId
     const other = this.connections.get(otherId)
     if (other === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', otherId)
-    other.socket.send(encodeRelayDataFrame(frame))
+
+    // **验目标**：转发帧自带 `targetDeviceId`，它必须真的是另一端。
+    // 不自验的话，一个被攻破的 client 可以把帧指向任意设备。
+    if (payload.targetDeviceId !== undefined && payload.targetDeviceId !== otherId) {
+      return this.#fail(socket, 'CONNECTION_NOT_FOUND', 'target mismatch')
+    }
+
+    // ── 握手推进 ────────────────────────────────────────────────
+    if (frame.type === 'secure.handshake') {
+      const step = payload.step
+      // 顺序是有意义的：client 的 step 1 只能在 accepted 之后，
+      // host 的 step 2 只能在 handshake 之后。**乱了就整条链路作废。**
+      if (step === 1 && device.role === 'client' && link.stage === 'accepted') link.stage = 'handshake'
+      else if (step === 2 && device.role === 'host' && link.stage === 'handshake') link.stage = 'ready'
+      else return this.#fail(socket, 'INVALID_MESSAGE', `handshake step ${step} in stage ${link.stage}`)
+      other.socket.send(encodeRelayDataFrame(frame))
+      this.log('handshake', { connectionId: id, step, stage: link.stage })
+      return
+    }
+
+    // ── transport 选择 / WebRTC 信令：原样转，不解释 ──────────────
+    if (frame.type === 'transport.selected' || frame.type.startsWith('signal.')) {
+      other.socket.send(encodeRelayDataFrame(frame))
+      return
+    }
+
+    // ── 数据帧：**只在 ready 之后**，且计数器单调 ─────────────────
+    if (frame.type === 'relay') {
+      if (link.stage !== 'ready') return this.#fail(socket, 'INVALID_MESSAGE', `relay in stage ${link.stage}`)
+      const counter = payload.counter
+      const previous = link.counters.get(device.deviceId) ?? -1
+      // **单调递增是防重放**：同一 counter 再来一次就是攻击或严重 bug，直接拒。
+      if (typeof counter !== 'number' || counter <= previous) {
+        return this.#fail(socket, 'INVALID_MESSAGE', `counter ${counter} <= ${previous}`)
+      }
+      link.counters.set(device.deviceId, counter)
+      other.socket.send(encodeRelayDataFrame(frame))
+      return
+    }
+
+    return this.#fail(socket, 'UNSUPPORTED_MESSAGE', frame.type)
   }
 
   /** 统一的失败出口：回一帧 error，然后按严重程度决定要不要断。 */
