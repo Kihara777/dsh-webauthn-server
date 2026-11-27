@@ -169,32 +169,58 @@ test('纯 relay 链路不发 SDP（静默返回，不是报错）', async () => 
 })
 
 test('ICE 候选超过上限被拒', async () => {
-  // ⚠️ **这条测不到。** 我第一版写了个循环发 258 条，期望第 257 条收到 error。
+  // ## 上一轮我为什么以为这条测不到
   //
-  // 它卡住的原因不是实现有洞，而是**我的理解错了**：
-  // `#forwardSignal` 里 `if (link.stage === 'ready') return` 排在
-  // ICE 计数之前 —— accepted 之后（stage='accepted'）、握手完成之前，
-  // ICE 会正常转发；一旦 ready，信令整个停掉，计数器根本走不到上限。
+  // 我写了个循环：每发一条 `signal.ice` 就 `await next(client, 300)` 等回帧。
+  // 但 **ICE 是转发给 host 的，client 那边根本没有回帧** —— 于是每条都白等
+  // 300ms，258 条要几十秒，被 test-timeout 掐掉。**那不是实现有洞，是我在等
+  // 一个不该等的东西。**
   //
-  // 也就是说：**ICE 上限只在「没走到 ready、但持续收候选」的窗口里生效**，
-  // 而那个窗口属于 WebRTC 竞速失败的情形，本地构造不出来（需要真 ICE 栈）。
+  // ## 真正的窗口
   //
-  // **宁可标出来，也不要留一条假装通过的测试。** 这条改成验证
-  // 「accepted 阶段 ICE 会被转发」（能测的部分）。
+  // `#forwardSignal` 的门控顺序是：
+  //     ① stage === 'ready' → return      ← ready 之后信令全停
+  //     ② 纯 relay → return
+  //     ③ 方向约束
+  //     ④ ICE 计数
+  //
+  // 所以计数器只在 **accepted 之后、handshake 之前** 累加。
+  // 那个窗口本地完全构造得出来 —— 就是不发 secure.handshake 而已。
   const h = await createHarness()
   try {
     const { host, client, connectionId } = await pendingLink(h, HOST, CLIENT)
     send(host, 'connect.accepted', { connectionId, capabilities: [] })
     await next(client)
+
     const candidate = { candidate: 'c', sdpMid: '0', sdpMLineIndex: 0 }
-    send(client, 'signal.ice', { connectionId, targetDeviceId: HOST, candidate })
-    const forwarded = await next(host)
-    assert.equal(forwarded?.type, 'signal.ice', 'accepted 阶段 ICE 没有被转发')
+    const limit = 256 // MAX_ICE_CANDIDATES_PER_CONNECTION
+    // **一口气发完，不等回帧**（host 那边也不会回）。
+    for (let i = 0; i < limit + 2; i++) {
+      send(client, 'signal.ice', { connectionId, targetDeviceId: HOST, candidate })
+    }
+
+    // 数 host 收到多少条：应当正好 `limit` 条，之后被拒。
+    let forwarded = 0
+    for (;;) {
+      const frame = await next(host, 600)
+      if (frame?.type !== 'signal.ice') break
+      forwarded++
+    }
+    assert.equal(forwarded, limit, `ICE 上限没生效：转发了 ${forwarded} 条（上限 ${limit}）`)
+
+    // 超限的那两条必须回 error 给发送方，**不能静默丢弃** ——
+    // 静默丢会让发起方一直等一条永远不来的候选确认。
+    let rejected = 0
+    for (;;) {
+      const frame = await next(client, 400)
+      if (frame?.type !== 'error') break
+      if (/ICE/i.test(frame.payload.detail ?? '')) rejected++
+    }
+    assert.equal(rejected, 2, `超限的 2 条应当各回一次 error，实际 ${rejected}`)
+
     closeAll(host, client)
   } finally { await h.close() }
 })
-
-test.todo('ICE 候选上限：需要真实 ICE 栈才能构造那个窗口', () => {})
 
 test('租约：中继自己答，不转发给对端', async () => {
   const h = await createHarness()
