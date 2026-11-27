@@ -41,6 +41,8 @@ import {
   MAX_RELAY_FRAME_BYTES,
   HELLO_TIMEOUT_MS,
   WEBRTC_LEASE_MS,
+  MAX_ICE_CANDIDATES_PER_CONNECTION,
+  ATTENTION_SIGNAL_CAPABILITY,
 } from '@dsh-remote/protocol'
 
 /** 一帧最多允许多少字节（与上游同源）。 */
@@ -83,6 +85,8 @@ export class Gateway {
      * 这正是「中继按会话路由」的具体含义 —— 我先前按对端 id 直连的设想行不通。
      */
     this.sessions = new Map()
+    /** deviceId → 最新 digest.revision。`/devices` 读它，避免提供过期计数。 */
+    this.attention = new Map()
     this.wss = new WebSocketServer({
       server: httpServer,
       path,
@@ -176,6 +180,8 @@ export class Gateway {
       // **从凭据表来，不从 hello payload 来**：hello 的 schema 会剥掉
       // `identityKey`（实测解回来就没了）。上游同样从 store 查。
       identityKey: device.identityKey,
+      // **能力协商结果要塞进记录**：attention 的门控要用它。
+      capabilities: Array.isArray(payload.capabilities) ? payload.capabilities : [],
     }
     this.connections.set(device.deviceId, record)
     socket.send(encodeRelayDataFrame(createControlFrame('hello.ack', { protocols: [1] })))
@@ -201,8 +207,10 @@ export class Gateway {
       // **看起来像没实现，其实是没接通。**
       case 'secure.handshake':
       case 'relay':
-      case 'transport.selected':
         return this.#forwardToPeer(socket, device, frame)
+      // 传输选择有协商门控，不能直接进通用转发。
+      case 'transport.selected':
+        return this.#forwardTransportSelected(socket, device, frame)
       // **租约由中继自己答，不转发**：它是「这条隧道还活着」的心跳，
       // 对端不需要知道。见 `#onLeaseRequest`。
       //
@@ -215,8 +223,21 @@ export class Gateway {
         return this.#onLeaseRequest(socket, device, frame)
       case 'connection.lease.close':
         return this.#onLeaseClose(socket, device, frame)
-      // `signal.*` 是前缀匹配，switch 写不出来，单独判。
+      // **`host.attention.signal` 中继不转发，它消费**（未读计数的推送）。
+      case 'host.attention.signal':
+        return this.#onAttentionSignal(socket, device, frame)
+      // ── WebRTC 信令：三种，靠 SDP / ICE 在两段之间协商直连 ──────
+      //
+      // **显式列出来而不是只靠 `signal.` 前缀**（2026-11-27）：
+      // 前缀匹配能工作，但「源码里搜不到帧名」让核对没法做 ——
+      // 我的对表脚本把这三种报成缺失，而它们其实一直在转。
+      // **能工作 ≠ 能核对。** 三个名字写在这里，别人才验得了。
+      case 'signal.offer':
+      case 'signal.answer':
+      case 'signal.ice':
+        return this.#forwardSignal(socket, device, frame)
       default: {
+        // 兜底：协议以后新增 `signal.xxx` 也不至于被当未知帧拒掉。
         if (frame.type.startsWith('signal.')) return this.#forwardToPeer(socket, device, frame)
         // **认识的 envelope、但中继不处理**：明确回 error，不静默丢。
         // 静默丢会让对端一直等一个永不到来的响应。
@@ -265,6 +286,9 @@ export class Gateway {
         clientId: device.deviceId,
         hostId,
         stage: 'pending',
+        // **协商到的传输**：信令是否该转发由它决定（纯 relay 时不发 SDP）。
+        preferredTransports: payload.preferredTransports ?? ['relay'],
+        iceCandidates: 0,
         // **每端独立的 relay 计数器**：两端各自单调递增，中继分别记。
         counters: new Map(),
       })
@@ -330,12 +354,6 @@ export class Gateway {
       return
     }
 
-    // ── transport 选择 / WebRTC 信令：原样转，不解释 ──────────────
-    if (frame.type === 'transport.selected' || frame.type.startsWith('signal.')) {
-      other.socket.send(encodeRelayDataFrame(frame))
-      return
-    }
-
     // ── 数据帧：**只在 ready 之后**，且计数器单调 ─────────────────
     if (frame.type === 'relay') {
       if (link.stage !== 'ready') return this.#fail(socket, 'INVALID_MESSAGE', `relay in stage ${link.stage}`)
@@ -351,6 +369,90 @@ export class Gateway {
     }
 
     return this.#fail(socket, 'UNSUPPORTED_MESSAGE', frame.type)
+  }
+
+  /**
+   * WebRTC 信令转发 —— **三条门控，缺一条就不是完整实现**。
+   *
+   * 照上游 `forwardSignal()`：
+   *
+   *     ① ready 之后不再转发（已经直连了，控制面不该再传信令）
+   *     ② 协商里没有任何非 relay 传输时直接返回（纯 relay 链路不需要 SDP）
+   *     ③ offer 只能 client 发、answer 只能 host 发
+   *     ④ ICE 候选累计不超过 MAX_ICE_CANDIDATES_PER_CONNECTION
+   *
+   * ② 容易被当成「不转发」而写反：正确的语义是**静默返回**（信令在纯 relay
+   * 链路上本来就不该发生），而不是报错——报错会把整条链路拆掉。
+   */
+  #forwardSignal(socket, device, frame) {
+    const payload = frame.payload ?? {}
+    const id = payload.connectionId
+    const link = typeof id === 'string' ? this.sessions.get(id) : undefined
+    if (link === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `no session for ${id}`)
+    const otherId = device.role === 'client' ? link.hostId : link.clientId
+    const other = this.connections.get(otherId)
+    if (other === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', otherId)
+
+    // ① 已直连，控制面不再传信令
+    if (link.stage === 'ready') return
+    // ② 纯 relay 链路：静默返回，**不报错**
+    if (!(link.preferredTransports ?? []).some((t) => t !== 'relay')) return
+
+    // ③ 方向约束
+    if (frame.type === 'signal.offer' && device.role !== 'client') {
+      return this.#fail(socket, 'INVALID_MESSAGE', 'signal.offer from non-client')
+    }
+    if (frame.type === 'signal.answer' && device.role !== 'host') {
+      return this.#fail(socket, 'INVALID_MESSAGE', 'signal.answer from non-host')
+    }
+    // ④ ICE 候选数上限
+    if (frame.type === 'signal.ice') {
+      link.iceCandidates = (link.iceCandidates ?? 0) + 1
+      if (link.iceCandidates > MAX_ICE_CANDIDATES_PER_CONNECTION) {
+        return this.#fail(socket, 'INVALID_MESSAGE', 'too many ICE candidates')
+      }
+    }
+    other.socket.send(encodeRelayDataFrame(frame))
+  }
+
+  /** 传输选择 —— 只让发起方（client）选；host 的声明忽略（兼容，不是违规）。 */
+  #forwardTransportSelected(socket, device, frame) {
+    const id = frame.payload?.connectionId
+    const link = typeof id === 'string' ? this.sessions.get(id) : undefined
+    if (link === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', `no session for ${id}`)
+    // 上游明确写着：responder 也可能声明自己的选择，client 会忽略它，
+    // **这里忽略是兼容而不是协议违规**——抛错会拆掉整条链路。
+    if (device.role !== 'client') return
+    const other = this.connections.get(link.hostId)
+    if (other === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', link.hostId)
+    other.socket.send(encodeRelayDataFrame(frame))
+  }
+
+  /**
+   * `host.attention.signal` —— 零明文的未读计数广播。
+   *
+   * 中继**消费**它（更新缓存的 digest），不转发。上游的三条门控：
+   *
+   *     ① 只有 host 能发
+   *     ② 必须协商过 `attention.signal.v1`
+   *     ③ `digest.revision` 必须**单调递增**，否则静默忽略
+   *
+   * ③「静默忽略」是刻意的：这是可丢弃的状态推送，重放或乱序不该拆链路。
+   * 与 `relay` 的 counter 不同 —— 那个违反就是不兼容，这个违反只是旧消息。
+   */
+  #onAttentionSignal(socket, device, frame) {
+    if (device.role !== 'host') return this.#fail(socket, 'MEMBERSHIP_REQUIRED', 'attention from non-host')
+    if (!(device.capabilities ?? []).includes(ATTENTION_SIGNAL_CAPABILITY)) {
+      return this.#fail(socket, 'CAPABILITY_NOT_SUPPORTED', ATTENTION_SIGNAL_CAPABILITY)
+    }
+    const digest = frame.payload?.digest
+    if (digest === undefined || typeof digest.revision !== 'number') {
+      return this.#fail(socket, 'INVALID_MESSAGE', 'missing digest')
+    }
+    const previous = this.attention.get(device.deviceId)
+    if (previous !== undefined && digest.revision <= previous) return // ③ 静默忽略
+    this.attention.set(device.deviceId, digest.revision)
+    this.log('attention digest', { deviceId: device.deviceId, revision: digest.revision })
   }
 
   /**
