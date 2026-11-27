@@ -20,6 +20,7 @@
  */
 import { createRelayServer } from '../../src/server.js'
 import { Gateway } from '../../src/gateway.js'
+import { PasskeyService } from '../../src/passkey.js'
 import { randomBytes } from 'node:crypto'
 
 /**
@@ -76,7 +77,15 @@ export async function createHarness(options = {}) {
     return { ok: true, tokens }
   }
 
-  const server = createRelayServer({ login, register })
+  // WebAuthn：rpID 是**纯域名**，origin 是**完整 origin**（含端口）。
+  // 测试里用一个固定的 localhost 端口无关的组合 —— 真正的 origin 校验
+  // 要靠 `test/passkey.test.js` 里的假响应来验，那部分不需要浏览器。
+  const passkey = options.passkey === false ? undefined : new PasskeyService({
+    rpID: options.rpID ?? 'localhost',
+    origin: options.origin ?? 'http://localhost',
+  })
+
+  const server = createRelayServer({ login, register, passkey })
 
   const gateway = new Gateway({
     httpServer: server,
@@ -98,6 +107,7 @@ export async function createHarness(options = {}) {
     base: `http://127.0.0.1:${port}`,
     ws: `ws://127.0.0.1:${port}/`,
     state,
+    passkey,
     close: async () => {
       gateway.close()
       await new Promise((resolve) => server.close(resolve))

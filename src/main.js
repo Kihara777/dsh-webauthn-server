@@ -14,8 +14,33 @@
  */
 import { createRelayServer } from './server.js'
 import { Gateway } from './gateway.js'
+import { PasskeyService } from './passkey.js'
 
 const PORT = Number(process.env.PORT ?? 8899)
+/**
+ * WebAuthn 的两个参数**必须与浏览器地址栏一致**，否则校验必失败：
+ *
+ *     RP_ID     纯域名（不带与端口）   e.g. harukax.lan
+ *     RP_ORIGIN 完整 origin（含端口）  e.g. http://harukax.lan:8899
+ *
+ * 默认 localhost 只为本机自测；用手机访问时必须显式覆盖成局域网域名。
+ */
+const RP_ID = process.env.RP_ID ?? 'localhost'
+const RP_ORIGIN = process.env.RP_ORIGIN ?? `http://localhost:${PORT}`
+// **经反代访问时，浏览器看到的 origin 是反代那个**（含端口 8625）。
+// WebAuthn 的 origin 校验按浏览器地址栏比对 —— 所以生产用这一条。
+// ## 绑定地址（2026-11-27 实机踩到）
+//
+// `0.0.0.0` **只是 IPv4**。手机访问 `harukax.lan` 时优先解析到 IPv6，
+// 而服务没听 IPv6 → 连接失败 → 浏览器看到 502。
+//
+// 实测：`harukax.lan` 同时有 A（192.168.31.235）与 AAAA（240e:…::816），
+// 但 curl IPv4 通、IPv6 连不上。**症状看起来像「服务没起」。**
+//
+// `::` 在 Linux 上默认是双栈（v6only=0），同时收 IPv4 与 IPv6。
+// 但 `::` 也会暴露到公网 IPv6 —— 所以这个默认值只在**显式**设置 BIND 时生效，
+// 而 `main.js` 自己的默认仍是回环。
+const BIND = process.env.BIND ?? '127.0.0.1'
 const ACCOUNT = process.env.PROBE_ACCOUNT ?? 'probe@local.test'
 const PASSWORD = process.env.PROBE_PASSWORD ?? 'probe-only-local-2026'
 
@@ -76,11 +101,40 @@ async function register(body) {
   return { ok: true, tokens }
 }
 
-const server = createRelayServer({
+const passkey = new PasskeyService({ rpID: RP_ID, origin: RP_ORIGIN })
+
+/**
+ * 反代把 `/passkey/*` 转到本服务（lighttpd 不会自动剥前缀）。
+ *
+ * 所以这里包一层：**在进 `createRelayServer` 之前把前缀去掉**，
+ * 服务本身仍然只认 `/api/v1/...`，与直连时行为一致 ——
+ * **一处代码，两种入口**，不会出现「经反代能用、直连不能」这种漂移。
+ *
+ * 要不要做取决于 `STRIP_PREFIX`（默认 `/passkey`）。
+ */
+const STRIP_PREFIX = process.env.STRIP_PREFIX ?? '/passkey'
+const inner = createRelayServer({
   login,
   register,
+  passkey,
   log: (message, detail) => console.log(`[relay] ${message}`, detail ?? ''),
 })
+
+// **前缀剥离**：反代把 `/passkey/*` 原样转过来（lighttpd 不剥），
+// 而 `createRelayServer` 只认 `/api/v1/...`。这里在事件层改写 `req.url`，
+// 于是**同一份代码、两种入口**：直连 `:8899/api/v1/...` 与
+// 经反代 `:8625/passkey/api/v1/...` 走的是同一条路径。
+//
+// 用 `prependListener` 而不是 `on`：`createServer` 的回调是在构造时注册的，
+// 普通 `on` 会排在它**后面**，改写就不生效 —— 那是最容易写错的地方。
+const server = inner
+if (STRIP_PREFIX !== '') {
+  server.prependListener('request', (req, _res) => {
+    if (typeof req.url === 'string' && req.url.startsWith(STRIP_PREFIX)) {
+      req.url = req.url.slice(STRIP_PREFIX.length) || '/'
+    }
+  })
+}
 
 // 网关挂在同一个 HTTP server 上 —— 客户端连的是 `ws://host:port/`，
 // 与 REST 端点同源同端口。**分成两个端口会让客户端连不上**（它只认一个 baseUrl）。
@@ -92,8 +146,9 @@ const gateway = new Gateway({
   log: (message, detail) => console.log(`[gateway] ${message}`, detail ?? ''),
 })
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[relay] listening on http://127.0.0.1:${PORT}`)
+server.listen({ port: PORT, host: BIND, ipv6Only: false }, () => {
+  console.log(`[relay] listening on http://${BIND}:${PORT}`)
+  console.log(`[relay]   passkey rpID=${RP_ID} origin=${RP_ORIGIN}`)
   console.log(`[relay]   GET  /api/v1/auth/oauth/providers`)
   console.log(`[relay]   POST /api/v1/auth/login`)
   console.log(`[relay]   GET  /health`)

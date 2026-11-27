@@ -42,6 +42,128 @@ const API = '/api/v1'
  * provider（server-api.ts:257）。我们只要声明那个 capability，
  * 二维码配对入口就回来了——而上游最小版的 server 根本没有这个能力。
  */
+
+/**
+ * 最小验证页 —— 只做两件事：注册一把钥匙、然后用它登录。
+ *
+ * **为什么内联在 server 里**：这是自托管实例的引导页，不该依赖任何外部资源
+ * （离线可用、也没有 CDN 信任问题）。它刻意不引入框架。
+ *
+ * 用的是浏览器原生 `navigator.credentials`，**没有 WebAuthn 客户端库** ——
+ * 编解码只有两处（base64url 与 ArrayBuffer 互转），自己写比多一个依赖清楚。
+ */
+const PASSKEY_PAGE = `<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH Remote — 安全密钥</title>
+<style>
+  :root { color-scheme: dark }
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; background:#111; color:#eee }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem }
+  p.sub { color:#999; margin-top:0 }
+  button { font: inherit; padding:.6rem 1.2rem; margin:.4rem .4rem .4rem 0; border-radius:.5rem; border:1px solid #444; background:#222; color:#eee; cursor:pointer }
+  button:disabled { opacity:.4; cursor:default }
+  pre { background:#000; padding:1rem; border-radius:.5rem; overflow:auto; font-size:.85rem; white-space:pre-wrap }
+  .ok { color:#6c6 } .bad { color:#f66 }
+</style>
+<h1>安全密钥</h1>
+<p class="sub">插上 YubiKey，然后点一个按钮。</p>
+<p id="ctx" class="sub"></p>
+<button id="reg">注册这把钥匙</button>
+<button id="login">用这把钥匙登录</button>
+<pre id="out">就绪。</pre>
+<script>
+const out = document.getElementById('out')
+const log = (msg, cls) => { out.innerHTML += (cls ? '<span class="'+cls+'">'+msg+'</span>' : msg) + String.fromCharCode(10) }
+// 这里刻意不用正则字面量：整页是模板字符串，反斜杠加斜杠会在渲染时被吃掉，
+// 于是正则变成语法错误。用 split/join 与码点运算，这类转义问题从根上不存在。
+// 同一类错已经犯了两次，所以下面一行注释都不写反斜杠。
+const b64url = (buf) => {
+  const b = btoa(String.fromCharCode.apply(null, new Uint8Array(buf)))
+  return b.split('+').join('-').split('/').join('_').split('=').join('')
+}
+const fromB64url = (s) => {
+  let t = s.split('-').join('+').split('_').join('/')
+  return Uint8Array.from(atob(t), (c) => c.charCodeAt(0))
+}
+
+// 相对当前页面目录：这一页既可从 /api/v1/auth/passkey/start 直连打开，
+// 也可能经反代挂在 /passkey/api/v1/auth/passkey/start。
+// 写绝对路径会让经反代那一路打到 dsh 上（401/404），
+// 而按钮看起来毫无反应 —— 因为 fetch 在等一个不会来的响应。
+const HERE = location.pathname.replace(new RegExp('/start$'), '/')
+async function post(path, body) {
+  const res = await fetch(HERE + path, {
+    method: 'POST', headers: {'content-type':'application/json'},
+    body: JSON.stringify(body ?? {}),
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data?.error?.code + ' ' + (data?.error?.detail ?? ''))
+  return data
+}
+
+const run = async (btn, fn) => {
+  btn.disabled = true
+  out.innerHTML = ''
+  try { await fn() } catch (e) { log('✘ ' + e.message, 'bad') } finally { btn.disabled = false }
+}
+// **WebAuthn 只在安全上下文可用**（https / localhost / 127.0.0.1）。
+// 用局域网域名 + http 打开时，navigator.credentials 直接是 undefined，
+// 而报错只说 "Cannot read properties of undefined" —— 完全看不出是这个原因。
+// 所以这里先自己检一遍，把话说在前面。
+const ctxEl = document.getElementById('ctx')
+if (!window.isSecureContext || !navigator.credentials) {
+  ctxEl.innerHTML = '<span class="bad">这个地址不是安全上下文，WebAuthn 不可用。'
+    + '请用 http://localhost:8625/... 或 https 打开。</span>'
+}
+const regBtn = document.getElementById('reg')
+const loginBtn = document.getElementById('login')
+regBtn.onclick = () => run(regBtn, async () => {
+    log('→ 取注册选项…')
+    const options = await post('register/begin', { userName: 'dsh-remote' })
+    options.challenge = fromB64url(options.challenge)
+    options.user.id = fromB64url(options.user.id)
+    if (options.excludeCredentials) options.excludeCredentials = options.excludeCredentials.map(c => ({ ...c, id: fromB64url(c.id) }))
+
+    log('→ 等待你碰一下钥匙…')
+    const cred = await navigator.credentials.create({ publicKey: options })
+    const payload = {
+      id: cred.id, rawId: b64url(cred.rawId), type: cred.type,
+      response: {
+        clientDataJSON: b64url(cred.response.clientDataJSON),
+        attestationObject: b64url(cred.response.attestationObject),
+        transports: cred.response.getTransports ? cred.response.getTransports() : [],
+      },
+      clientExtensionResults: cred.getClientExtensionResults(),
+    }
+    const done = await post('register/finish', { credential: payload, userHandle: b64url(options.user.id) })
+    log('✔ 注册成功：' + done.account, 'ok')
+})
+
+loginBtn.onclick = () => run(loginBtn, async () => {
+    log('→ 取登录选项…')
+    const options = await post('begin')
+    options.challenge = fromB64url(options.challenge)
+    if (options.allowCredentials) options.allowCredentials = options.allowCredentials.map(c => ({ ...c, id: fromB64url(c.id) }))
+
+    log('→ 等待你碰一下钥匙…')
+    const cred = await navigator.credentials.get({ publicKey: options })
+    const payload = {
+      id: cred.id, rawId: b64url(cred.rawId), type: cred.type,
+      response: {
+        clientDataJSON: b64url(cred.response.clientDataJSON),
+        authenticatorData: b64url(cred.response.authenticatorData),
+        signature: b64url(cred.response.signature),
+        userHandle: cred.response.userHandle ? b64url(cred.response.userHandle) : null,
+      },
+      clientExtensionResults: cred.getClientExtensionResults(),
+    }
+    const done = await post('finish', { credential: payload })
+    log('✔ 登录成功：' + done.account + '  token 长度 ' + String(done.token).length, 'ok')
+})
+</script>
+`
+
 const PROVIDERS = {
   items: [
     {
@@ -67,6 +189,15 @@ function json(res, status, body) {
   res.end(text)
 }
 
+function html(res, status, body) {
+  res.writeHead(status, {
+    'content-type': 'text/html; charset=utf-8',
+    // **no-store**：这是一次性页面，缓存住会复用旧挑战。
+    'cache-control': 'no-store',
+  })
+  res.end(body)
+}
+
 async function readBody(req, limit = 64 * 1024) {
   const chunks = []
   let size = 0
@@ -83,7 +214,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -131,6 +262,56 @@ export function createRelayServer({ login, register, log = () => {} } = {}) {
         const result = await register(body, req)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
         return json(res, 200, result.tokens)
+      }
+
+      // ── 安全密钥（WebAuthn）──────────────────────────────────────
+      //
+      // 四个端点，成对使用（begin 给浏览器出选项，finish 校验结果）。
+      // 路径都在 `/api/v1/auth/` 之下 —— 客户端对 provider 的 `startUrl`
+      // 有正则约束 `/^\/api\/v1\/auth\/[^\s\\#]*$/`。
+      if (passkey !== undefined && path.startsWith(`${API}/auth/passkey/`)) {
+        const action = path.slice(`${API}/auth/passkey/`.length)
+        const body = req.method === 'POST' ? await readBody(req) : {}
+
+        // 只允许 POST（除了 start 那个浏览器跳转入口）。
+        if (req.method !== 'POST' && action !== 'start') {
+          return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED' } })
+        }
+
+        if (action === 'start') {
+          // provider 表里的 `startUrl` 指向这里。**返回一段 HTML**，
+          // 它会调 `passkey/begin` 再调 `navigator.credentials.get()`。
+          // 不直接 302 到别的站：那样浏览器会把它当外部跳转。
+          return html(res, 200, PASSKEY_PAGE)
+        }
+
+        if (action === 'begin') {
+          const { options } = await passkey.beginLogin()
+          return json(res, 200, options)
+        }
+        if (action === 'finish') {
+          const result = await passkey.finishLogin({ response: body.credential ?? body })
+          if (!result.ok) return json(res, 401, { error: { code: result.code, detail: result.detail } })
+          // **产物与密码登录完全同形** —— 客户端只把它当不透明字符串。
+          const session = await login({ passkeyAccount: result.account })
+          return json(res, 200, session)
+        }
+        if (action === 'register/begin') {
+          const { options } = await passkey.beginRegistration({
+            userName: body.userName ?? 'dsh-remote',
+            displayName: body.displayName,
+          })
+          return json(res, 200, options)
+        }
+        if (action === 'register/finish') {
+          const result = await passkey.finishRegistration({
+            response: body.credential ?? body,
+            userHandle: body.userHandle,
+          })
+          if (!result.ok) return json(res, 400, { error: { code: result.code, detail: result.detail } })
+          return json(res, 200, { account: result.account, credentialId: result.credentialId })
+        }
+        return json(res, 404, { error: { code: 'NOT_IMPLEMENTED', action } })
       }
 
       // 其余端点还没实现。**明确 404，不要假装成功**——
