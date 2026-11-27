@@ -1,0 +1,106 @@
+/**
+ * 集成测试脚手架 —— 把服务器**在自己的进程里**起起来，跑完自己关。
+ *
+ * ## 为什么不用 `systemd` 那个常驻探针
+ *
+ * 之前的探针跑在 `systemd-run` 上，测试要靠「服务先生起来」这个前提。
+ * 那有三个问题：
+ *
+ *   ① 测试跑之前要先 `systemctl restart`，否则测的是**旧代码**
+ *   ② 并行跑多个测试文件时会抢同一个端口
+ *   ③ 状态跨测试泄漏 —— 上一个测试登记的设备还在表里
+ *
+ * 所以每个测试文件自己 `createHarness()`：随机端口、独立内存状态、
+ * 结束时关掉。**它们是集成测试，但不共享环境。**
+ *
+ * ## 为什么不是「单元测试」
+ *
+ * 这些测试跨越 HTTP 与 WebSocket 两层、经协议包编解码、验证状态机行为 ——
+ * 那是集成。真正的单元测试在 `unit/` 里，只测纯函数（令牌、状态迁移表）。
+ */
+import { createRelayServer } from '../../src/server.js'
+import { Gateway } from '../../src/gateway.js'
+import { randomBytes } from 'node:crypto'
+
+/**
+ * 起一个用完即弃的中继实例。
+ *
+ * @param {object} [options]
+ * @param {number} [options.helloTimeoutMs] 覆盖首帧超时（测超时行为时用短的）
+ * @returns {Promise<{ base: string, ws: string, close: () => Promise<void>, state: object }>}
+ */
+export async function createHarness(options = {}) {
+  /** 内存态 —— **每个实例独立**，这是隔离的关键。 */
+  const state = {
+    accessTokens: new Map(),
+    devices: new Map(),
+    /** 记录所有被登记过的设备，用来断言重复登记、并发登记。 */
+    registrations: [],
+  }
+
+  const token = (n = 32) => randomBytes(n).toString('hex').slice(0, n)
+
+  const login = async (body) => {
+    const account = typeof body?.email === 'string' ? body.email.trim() : ''
+    const password = typeof body?.password === 'string' ? body.password : ''
+    if (!account || !password) return { ok: false, code: 'INVALID_MESSAGE', status: 400 }
+    if (account !== 'probe@local.test' || password !== 'probe-only-local-2026') {
+      return { ok: false, code: 'AUTH_INVALID', status: 401 }
+    }
+    const t = token(48)
+    const expiresAt = Date.now() + 7 * 24 * 3600_000
+    state.accessTokens.set(t, { kind: 'account', account, expiresAt })
+    return { ok: true, account, token: t, expiresAt, displayName: account }
+  }
+
+  const register = async (body) => {
+    const device = body?.device
+    if (!device || typeof device.deviceId !== 'string') {
+      return { ok: false, code: 'INVALID_MESSAGE', status: 400 }
+    }
+    const now = Date.now()
+    const tokens = {
+      accessToken: token(32),
+      accessTokenExpiresAt: now + 3600_000,
+      refreshToken: token(32),
+      refreshTokenExpiresAt: now + 30 * 24 * 3600_000,
+    }
+    state.devices.set(device.deviceId, { ...device, registeredAt: now })
+    state.registrations.push(device.deviceId)
+    state.accessTokens.set(tokens.accessToken, {
+      kind: 'device',
+      deviceId: device.deviceId,
+      role: device.role,
+      identityKey: device.identityKey,
+    })
+    return { ok: true, tokens }
+  }
+
+  const server = createRelayServer({ login, register })
+
+  const gateway = new Gateway({
+    httpServer: server,
+    authenticateAccessToken: (t) => {
+      const record = state.accessTokens.get(t)
+      // **只有设备令牌能用**：账号令牌是 REST 的，不能拿去开 WS。
+      // 不区分的话，登录 token 就能当设备身份 —— 那等于绕过设备登记。
+      return record?.kind === 'device' ? record : undefined
+    },
+    ...(options.helloTimeoutMs === undefined ? {} : { helloTimeoutMs: options.helloTimeoutMs }),
+    // 测试里也把网关日志打出来：否则「没收到帧」只能靠猜。
+    log: options.log ?? (() => {}),
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  return {
+    base: `http://127.0.0.1:${port}`,
+    ws: `ws://127.0.0.1:${port}/`,
+    state,
+    close: async () => {
+      gateway.close()
+      await new Promise((resolve) => server.close(resolve))
+    },
+  }
+}

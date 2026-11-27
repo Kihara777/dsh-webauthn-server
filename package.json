@@ -7,7 +7,9 @@
   "license": "MIT",
   "scripts": {
     "start": "node src/main.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test --test-timeout=15000 test/*.test.js",
+    "test:unit": "node --test --test-timeout=15000 test/unit/*.test.js",
+    "test:manual": "node test/manual/*.mjs"
   },
   "dependencies": {
     "@dsh-remote/protocol": "file:/tmp/dsr-src/packages/protocol",

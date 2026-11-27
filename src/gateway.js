@@ -69,8 +69,10 @@ export class Gateway {
    * @param {(msg: string, detail?: object) => void} [options.log]
    * @param {string} [options.path]
    */
-  constructor({ httpServer, authenticateAccessToken, log = () => {}, path = '/' }) {
+  constructor({ httpServer, authenticateAccessToken, log = () => {}, path = '/', helloTimeoutMs } = {}) {
     this.authenticateAccessToken = authenticateAccessToken
+    /** 首帧超时。默认取协议常量；测试里注入更短的值来验「不鉴权就断开」。 */
+    this.helloTimeoutMs = helloTimeoutMs ?? AWAIT_HELLO_MS
     this.log = log
     /** deviceId → 连接。同一设备重连时**替换**旧连接**（上游同此语义）。 */
     this.connections = new Map()
@@ -102,7 +104,7 @@ export class Gateway {
     let device
     const deadline = setTimeout(() => {
       if (device === undefined) socket.close(4002, 'hello timeout')
-    }, AWAIT_HELLO_MS)
+    }, this.helloTimeoutMs)
 
     socket.on('message', (data, isBinary) => {
       // **二进制帧不是合法入站**：协议规定全部走 JSON 文本。
@@ -127,7 +129,15 @@ export class Gateway {
         clearTimeout(deadline)
         return
       }
-      this.#onFrame(socket, device, frame)
+      // **必须兜住异常**（2026-11-27）： 里任何一次抛错
+      // 原先都会冒到 ws 的事件循环被静默吞掉 —— 症状是「帧发出去了、对端没收到」，
+      // 而日志里什么都没有。**这正是我花了一个小时找不到 incoming 的原因。**
+      try {
+        this.#onFrame(socket, device, frame)
+      } catch (error) {
+        this.log('frame handling threw', { type: frame.type, message: String(error?.message ?? error) })
+        this.#fail(socket, 'INTERNAL', frame.type)
+      }
     })
 
     socket.on('close', () => {

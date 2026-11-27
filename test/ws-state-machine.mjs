@@ -1,3 +1,6 @@
+// @ts-check
+// 这一份原先自带 join/next/send，与支持库各写一遍 —— 而支持库修了丢帧后，
+// 这里的旧实现仍在丢。**同一份逻辑两份实现，一定漂。** 现在统一用 support。
 /**
  * 验完整状态机：pending → accepted → handshake → ready，以及每一步的拒绝条件。
  *
