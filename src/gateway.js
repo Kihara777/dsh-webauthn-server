@@ -40,6 +40,7 @@ import {
   encodeRelayDataFrame,
   MAX_RELAY_FRAME_BYTES,
   HELLO_TIMEOUT_MS,
+  WEBRTC_LEASE_MS,
 } from '@dsh-remote/protocol'
 
 /** 一帧最多允许多少字节（与上游同源）。 */
@@ -201,8 +202,19 @@ export class Gateway {
       case 'secure.handshake':
       case 'relay':
       case 'transport.selected':
-      case 'connection.lease.request':
         return this.#forwardToPeer(socket, device, frame)
+      // **租约由中继自己答，不转发**：它是「这条隧道还活着」的心跳，
+      // 对端不需要知道。见 `#onLeaseRequest`。
+      //
+      // ⚠️ 上一次改这里时，我把 `return this.#forwardToPeer(...)` 连同上面
+      // 那串 case 一起吞掉了 —— `switch` 的 fallthrough 让
+      // `secure.handshake` / `relay` / `connect.request` **全部**掉进 lease 分支。
+      // 症状是「connect.request 都收不到」，看起来像转发坏了。
+      // **给 case 串加分支时，先确认上一个 return 还在。**
+      case 'connection.lease.request':
+        return this.#onLeaseRequest(socket, device, frame)
+      case 'connection.lease.close':
+        return this.#onLeaseClose(socket, device, frame)
       // `signal.*` 是前缀匹配，switch 写不出来，单独判。
       default: {
         if (frame.type.startsWith('signal.')) return this.#forwardToPeer(socket, device, frame)
@@ -339,6 +351,48 @@ export class Gateway {
     }
 
     return this.#fail(socket, 'UNSUPPORTED_MESSAGE', frame.type)
+  }
+
+  /**
+   * 会话租约续期 —— **中继自己答，不转发**。
+   *
+   * Host 侧（`packages/plugin/src/server-connection.ts:953`）定期发
+   * `connection.lease.request { connectionId, requestId, ticket }`，
+   * 等 `connection.lease.ack { …, leaseMs }`。
+   *
+   * **不回 ack 的后果是明确的**：那边 `dropTunnel(…, 'CONNECTION_FAILED')`。
+   * 也就是说，一个不改租约的中继会让隧道每 5 分钟断一次，
+   * 而日志里只会看到「连接失败」—— 又是一个「看起来像网络」的形状。
+   *
+   * `leaseMs` 必须是 `WEBRTC_LEASE_MS`（协议里是 `z.literal(300_000)`），
+   * **不能自己挑一个好看的数**：写成 60000 会让 schema 校验失败。
+   */
+  #onLeaseRequest(socket, device, frame) {
+    // **两侧都要能续**（2026-11-27 修）：`ControlLease` 在 host 与 client
+    // **各自**握手完成时都 start（见 `server-connection.ts:955`
+    // `tunnel.lease.start()` 在两个角色里都走）。我第一版只让 host 续，
+    // 于是 client 一续期就被 `MEMBERSHIP_REQUIRED` 打回。
+    const { connectionId, requestId, ticket } = frame.payload ?? {}
+    const link = typeof connectionId === 'string' ? this.sessions.get(connectionId) : undefined
+    if (link === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', String(connectionId))
+    // **ticket 原样回**：它是调用方给这次续期起的名字，中继不解释它。
+    socket.send(encodeRelayDataFrame(createControlFrame('connection.lease.ack', {
+      connectionId, requestId, ticket, leaseMs: WEBRTC_LEASE_MS,
+    })))
+    this.log('lease renewed', { connectionId })
+  }
+
+  /** 主动关掉一条会话。任何一侧都能发；关掉后两端都该知道。 */
+  #onLeaseClose(socket, device, frame) {
+    const connectionId = frame.payload?.connectionId
+    const link = typeof connectionId === 'string' ? this.sessions.get(connectionId) : undefined
+    if (link === undefined) return this.#fail(socket, 'PEER_NOT_FOUND', String(connectionId))
+    const otherId = device.role === 'client' ? link.hostId : link.clientId
+    const other = this.connections.get(otherId)
+    // **先通知对面，再删表**：对面需要知道「不是网络抖，是有人关了」。
+    other?.socket.send(encodeRelayDataFrame(frame))
+    this.sessions.delete(connectionId)
+    this.log('connect closed', { connectionId, by: device.deviceId })
   }
 
   /** 统一的失败出口：回一帧 error，然后按严重程度决定要不要断。 */

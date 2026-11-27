@@ -124,6 +124,31 @@ client.send(encodeRelayDataFrame(createControlFrame('relay', {
 const r10 = await next(client)
 check('targetDeviceId 与另一端不符被拒', r10?.type === 'error')
 
+// ⑪ 租约：host 续期，中继回 ack（**不是转发给 client**）
+host.send(encodeRelayDataFrame(createControlFrame('connection.lease.request', {
+  connectionId: cid, requestId: 'r1', ticket: 'tk',
+})))
+const lease = await next(host)
+check('host 收到 connection.lease.ack', lease?.type === 'connection.lease.ack')
+check('leaseMs 是协议规定的 300000', lease?.payload?.leaseMs === 300000)
+check('ticket 原样回', lease?.payload?.ticket === 'tk')
+
+// ⑫ 租约不转发：client 不该收到任何 lease 帧
+const clientSawLease = await next(client, 600)
+check('lease 不转发给 client', clientSawLease === null || clientSawLease.type !== 'connection.lease.ack')
+
+// ⑬ lease.close 通知对面并关会话
+client.send(encodeRelayDataFrame(createControlFrame('connection.lease.close', { connectionId: cid })))
+const closed = await next(host)
+check('host 收到 connection.lease.close', closed?.type === 'connection.lease.close')
+
+// ⑭ 关掉之后同一条会话不能再转发
+client.send(encodeRelayDataFrame(createControlFrame('relay', {
+  connectionId: cid, targetDeviceId: HOST, counter: 99, ciphertext: 'AAAA',
+})))
+const gone = await next(client)
+check('关闭后的会话拒绝转发（PEER_NOT_FOUND）', gone?.type === 'error' && gone.payload.code === 'PEER_NOT_FOUND')
+
 host.close(); client.close()
 console.log(failures === 0 ? '[sm] 全部通过' : `[sm] ${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)
