@@ -1,0 +1,21 @@
+{
+  "name": "@kihara777/dsh-remote-passkey",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "自托管的 DSH Remote 中继：WebAuthn 安全密钥 + OAuth 登录，不依赖第三方服务器",
+  "license": "MIT",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@dsh-remote/protocol": "file:/tmp/dsr-src/packages/protocol",
+    "ds-harness-remote": "^0.6.8",
+    "ws": "^8.23.0",
+    "zod": "^4.6.5"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
