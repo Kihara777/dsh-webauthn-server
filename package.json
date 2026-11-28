@@ -12,7 +12,6 @@
     "test:manual": "node test/manual/*.mjs"
   },
   "dependencies": {
-    "@dsh-remote/protocol": "file:/tmp/dsr-src/packages/protocol",
     "@simplewebauthn/server": "^14.1.0",
     "ds-harness-remote": "^0.6.8",
     "ws": "^8.23.0",
