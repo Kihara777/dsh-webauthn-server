@@ -30,6 +30,7 @@
  * 返回 500 或坏 JSON 都会让客户端整个失败，而不是「少一个 provider」。
  */
 import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
 
 /** 端点前缀。客户端硬编码 `/api/v1/...`，改不了。 */
 const API = '/api/v1'
@@ -262,6 +263,24 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         const result = await register(body, req)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
         return json(res, 200, result.tokens)
+      }
+
+      // ── 绑定页 ──────────────────────────────────────────────────
+      //
+      // **纯静态**：这一页自己不做任何网络请求，读 location.hash 里的
+      // p / c / r，做完 WebAuthn 就 302 跳回 host。
+      //
+      // 换句话说：**中继连「绑定成功没有」都不知道。**
+      // 它只提供这份 JS，而数据全程走浏览器与 host 之间的 fragment。
+      if (req.method === 'GET' && (path === '/passkey/bind' || path === '/passkey/bind/')) {
+        const html = await readFile(new URL('../public/bind.html', import.meta.url), 'utf8')
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          // **no-store**：这是带一次性数据的引导页，缓存住会让用户重放旧参数。
+          'cache-control': 'no-store',
+        })
+        res.end(html)
+        return undefined
       }
 
       // ── 安全密钥（WebAuthn）──────────────────────────────────────
