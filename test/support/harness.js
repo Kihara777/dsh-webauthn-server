@@ -20,6 +20,7 @@
  */
 import { createRelayServer } from '../../src/server.js'
 import { Gateway } from '../../src/gateway.js'
+import { AccountTokens, ActiveCredentials } from '../../src/account-tokens.js'
 import { PasskeyService } from '../../src/passkey.js'
 import { randomBytes } from 'node:crypto'
 
@@ -68,11 +69,14 @@ export async function createHarness(options = {}) {
     }
     state.devices.set(device.deviceId, { ...device, registeredAt: now })
     state.registrations.push(device.deviceId)
+    // **credentialId 从请求体来** —— 集成测试里由调用方塞进 device 之外。
+    const credentialId = body?.credentialId
     state.accessTokens.set(tokens.accessToken, {
       kind: 'device',
       deviceId: device.deviceId,
       role: device.role,
       identityKey: device.identityKey,
+      ...(credentialId === undefined ? {} : { credentialId }),
     })
     return { ok: true, tokens }
   }
@@ -87,8 +91,14 @@ export async function createHarness(options = {}) {
 
   const server = createRelayServer({ login, register, passkey })
 
+  // **「哪把钥匙正在被用」的运行态** —— 管理界面与断开都靠它。
+  const activeCredentials = new ActiveCredentials()
+  // 账户令牌表：passkey 登录时记下 credentialId
+  const accountTokens = new AccountTokens()
+
   const gateway = new Gateway({
     httpServer: server,
+    activeCredentials,
     authenticateAccessToken: (t) => {
       const record = state.accessTokens.get(t)
       // **只有设备令牌能用**：账号令牌是 REST 的，不能拿去开 WS。
@@ -108,6 +118,8 @@ export async function createHarness(options = {}) {
     ws: `ws://127.0.0.1:${port}/`,
     state,
     passkey,
+    activeCredentials,
+    accountTokens,
     close: async () => {
       gateway.close()
       await new Promise((resolve) => server.close(resolve))

@@ -15,6 +15,7 @@
 import { createRelayServer } from './server.js'
 import { Gateway } from './gateway.js'
 import { PasskeyService } from './passkey.js'
+import { AccountTokens, ActiveCredentials } from './account-tokens.js'
 
 const PORT = Number(process.env.PORT ?? 8899)
 /**
@@ -56,10 +57,10 @@ async function login(body) {
     // 那是一个账号枚举口子，而自托管实例的账号名往往就是邮箱。
     return { ok: false, code: 'AUTH_INVALID', status: 401 }
   }
-  const token = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '')
   const expiresAt = Date.now() + 7 * 24 * 3600 * 1000
-  tokens.set(token, { account, expiresAt })
-  return { ok: true, account, token, expiresAt, displayName: account }
+  // **credentialId 从调用方来**：passkey 登录时它带着；密码登录时没有。
+  const token = accountTokens.issue({ account: body?.passkeyAccount ?? account, expiresAt, credentialId: body?.credentialId })
+  return { ok: true, account: body?.passkeyAccount ?? account, token, expiresAt, displayName: account }
 }
 
 /** 设备表。**内存**，重启即失效 —— 探测阶段，不落盘。 */
@@ -93,10 +94,14 @@ async function register(body) {
   // **identityKey 要一起存**：`connect.incoming` 的 `clientIdentityKey` 必填，
   // 而中继拿不到别的来源 —— hello 的 schema 会把它剥掉（实测）。
   // 上游也是这么做的：`this.store.get(peer.id).descriptor.identityKey`。
+  // **credentialId 要一路传下来**：register 的调用方（passkey 登录后那次）
+  // 知道这次登记是用哪把钥匙完成的。查不到时留空 —— 密码登录的设备没有它。
+  const credentialId = body?.credentialId ?? body?.passkeyCredentialId
   accessTokens.set(tokens.accessToken, {
     deviceId: device.deviceId,
     role: device.role,
     identityKey: device.identityKey,
+    ...(credentialId === undefined ? {} : { credentialId }),
   })
   return { ok: true, tokens }
 }
@@ -143,6 +148,7 @@ const gateway = new Gateway({
   // accessToken → 设备记录。**这就是登录与网关之间的那条缝**：
   // REST 侧登录 + 登记产出的 token，WS 侧 hello 时拿回来查。
   authenticateAccessToken: (token) => accessTokens.get(token),
+  activeCredentials,
   log: (message, detail) => console.log(`[gateway] ${message}`, detail ?? ''),
 })
 

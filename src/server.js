@@ -293,7 +293,11 @@ export function createRelayServer({ login, register, passkey, log = () => {} } =
           const result = await passkey.finishLogin({ response: body.credential ?? body })
           if (!result.ok) return json(res, 401, { error: { code: result.code, detail: result.detail } })
           // **产物与密码登录完全同形** —— 客户端只把它当不透明字符串。
-          const session = await login({ passkeyAccount: result.account })
+          // 但把 credentialId 一起带下去：它是「这个 token 来自哪把钥匙」的唯一来源。
+          const session = await login({
+            passkeyAccount: result.account,
+            credentialId: result.credentialId,
+          })
           return json(res, 200, session)
         }
         if (action === 'register/begin') {

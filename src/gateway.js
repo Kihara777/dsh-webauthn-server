@@ -69,8 +69,13 @@ export class Gateway {
    * @param {(msg: string, detail?: object) => void} [options.log]
    * @param {string} [options.path]
    */
-  constructor({ httpServer, authenticateAccessToken, log = () => {}, path = '/', helloTimeoutMs } = {}) {
+  constructor({ httpServer, authenticateAccessToken, activeCredentials, log = () => {}, path = '/', helloTimeoutMs } = {}) {
     this.authenticateAccessToken = authenticateAccessToken
+    /**
+     * 「哪把钥匙正在被用」的运行态。**可选** —— 不传时连接照常工作，
+     * 只是管理界面看不到「正在使用」（测试里也用它验证「不传不炸」）。
+     */
+    this.activeCredentials = activeCredentials
     /** 首帧超时。默认取协议常量；测试里注入更短的值来验「不鉴权就断开」。 */
     this.helloTimeoutMs = helloTimeoutMs ?? AWAIT_HELLO_MS
     this.log = log
@@ -149,6 +154,9 @@ export class Gateway {
         this.connections.delete(device.deviceId)
         this.log('device left', { deviceId: device.deviceId, role: device.role })
       }
+      // **无论是不是当前那条，都要注销** —— 重连时旧连接也在跑，
+      // 只注销「当前那条」会让旧 socket 的凭据永远标着「在用」。
+      this.activeCredentials?.detach(device.credentialId, socket)
     })
 
     // ws 没有 error 监听会让进程直接崩。
@@ -190,10 +198,16 @@ export class Gateway {
       // **从凭据表来，不从 hello payload 来**：hello 的 schema 会剥掉
       // `identityKey`（实测解回来就没了）。上游同样从 store 查。
       identityKey: device.identityKey,
+      // 这条连接用的是哪把 passkey。**来自 accessToken 记录**，
+      // 同样塞不进 hello —— 见 account-tokens.js 的文件头。
+      credentialId: device.credentialId,
       // **能力协商结果要塞进记录**：attention 的门控要用它。
       capabilities: Array.isArray(payload.capabilities) ? payload.capabilities : [],
     }
     this.connections.set(device.deviceId, record)
+    // **登记「这把钥匙正在被用」** —— credentialId 来自 accessToken 记录
+    // （passkey 登录时写进去的）。密码登录的 token 没有它，于是不登记。
+    this.activeCredentials?.attach(device.credentialId, device.deviceId, socket)
     socket.send(encodeRelayDataFrame(createControlFrame('hello.ack', { protocols: [1] })))
     this.log('device joined', { deviceId: device.deviceId, role: device.role })
     return record
@@ -517,7 +531,25 @@ export class Gateway {
     this.log('rejected', { code, detail })
   }
 
+  /**
+   * 关掉网关。
+   *
+   * **必须先结束已打开的连接**（2026-11-28 实测）：
+   * `wss.close()` 只是停止接受新连接，**已建立的 socket 还开着**，
+   * 于是 `httpServer.close()` 永远等不到「所有连接结束」而挂住。
+   *
+   * 在测试里这个症状是「断言早过了、测试却超时」—— 因为卡在 `finally`
+   * 的 `harness.close()` 上，而不是被测逻辑本身。
+   */
   close() {
+    for (const client of this.wss.clients) {
+      try {
+        // 1001 = going away，语义正好：**服务端要关了**，不是异常断线。
+        client.close(1001, 'SERVER_SHUTDOWN')
+      } catch {
+        // 已经关掉的连接不该让整个关闭流程失败。
+      }
+    }
     this.wss.close()
   }
 }
