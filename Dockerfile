@@ -28,9 +28,13 @@ WORKDIR /build
 RUN git clone --filter=blob:none "$PROTOCOL_REPO" src \
  && git -C src checkout "$PROTOCOL_REV"
 
+WORKDIR /build/src
+# **上游是 pnpm monorepo**（有 pnpm-lock.yaml，没有 package-lock.json）——
+# `npm ci` 在这里必然失败。用它自己的包管理器，装整个 workspace 的依赖。
+RUN npm i -g pnpm@9 && pnpm install --frozen-lockfile --ignore-scripts
+
 WORKDIR /build/src/packages/protocol
-# 它自己的构建依赖（typescript 等）在 devDependencies 里，所以要全装。
-RUN npm ci --ignore-scripts && npm run build
+RUN pnpm run build
 # 产物应当存在；不存在的话在这里就失败，而不是等到运行时。
 RUN test -f dist/index.js || (echo "协议包构建后没有 dist/index.js" && exit 1)
 
