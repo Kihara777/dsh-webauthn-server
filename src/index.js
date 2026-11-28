@@ -1,5 +1,5 @@
 /**
- * dsh-remote-passkey —— 自托管的 DSH Remote 中继。
+ * dsh-passkey-remote —— 自托管的 DSH Remote 中继。
  *
  * ## 为什么有这个东西
  *
@@ -37,4 +37,4 @@
  * 所以「换个认证方式」不触碰协议。原版 Host 插件能连我们的 server，
  * 前提是它照 `oauthProviders()` 那张表渲染。
  */
-export const PACKAGE = '@kihara777/dsh-remote-passkey'
+export const PACKAGE = 'dsh-passkey-remote'

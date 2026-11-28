@@ -1,4 +1,4 @@
-# dsh-remote-passkey
+# dsh-passkey-remote
 
 自托管的 DSH Remote 中继：WebAuthn 安全密钥 + OAuth 登录，不依赖第三方服务器。
 
