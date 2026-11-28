@@ -11,7 +11,14 @@
 ARG PROTOCOL_REPO=https://github.com/liguobao/ds-harness-remote.git
 ARG PROTOCOL_REV=6b36cdc
 
-# ── 取协议包 ────────────────────────────────────────────────────
+# ── 取协议包并**构建它** ──────────────────────────────────────────
+#
+# **必须构建**（2026-11-28 实机栽到）：上游的 packages/protocol 是 TypeScript
+# 源码，而 `dist/` 是构建产物、不在 git 里。只 clone 不 build，
+# 运行时就是 `Cannot find module '…/protocol/dist/index.js'`。
+#
+# 本地能跑是因为 /tmp/dsr-src 那份是别人构建过的 —— **本地有产物，
+# 容器里没有**。这类「本地绿、镜像红」正是要一次到位的地方。
 FROM node:24-slim AS protocol
 ARG PROTOCOL_REPO
 ARG PROTOCOL_REV
@@ -20,6 +27,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 WORKDIR /build
 RUN git clone --filter=blob:none "$PROTOCOL_REPO" src \
  && git -C src checkout "$PROTOCOL_REV"
+
+WORKDIR /build/src/packages/protocol
+# 它自己的构建依赖（typescript 等）在 devDependencies 里，所以要全装。
+RUN npm ci --ignore-scripts && npm run build
+# 产物应当存在；不存在的话在这里就失败，而不是等到运行时。
+RUN test -f dist/index.js || (echo "协议包构建后没有 dist/index.js" && exit 1)
 
 # ── 运行时 ──────────────────────────────────────────────────────
 FROM node:24-slim
