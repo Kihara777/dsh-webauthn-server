@@ -239,3 +239,52 @@ test('secure.handshake 在 accepted 之前发会被拒', async () => {
     await harness.close()
   }
 })
+
+test('hello.ack 的字段必须合法 —— 客户端会读它', async () => {
+  // **为什么值得测**：`createControlFrame` 不校验发出的帧（只校验收到的），
+  // 所以我们曾经一直在发 `{ protocols: [1] }` —— 连字段名都不对，
+  // 而症状是客户端读 serverVersion 得到 undefined，看起来像「中继没填」。
+  const harness = await createHarness()
+  try {
+    // 走一遍与 join() 相同的两步（登录 + 登记），然后自己收 ack 原文。
+    const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
+    })).json()
+    const reg = await (await fetch(`${harness.base}/api/v1/devices/register`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
+      body: JSON.stringify({
+        v: 1,
+        device: { deviceId: '01JGXQ000000000000000000S1', name: 's', role: 'host', platform: 'linux', identityKey: IDENTITY_KEY },
+      }),
+    })).json()
+
+    const ws = new WebSocket(harness.ws)
+    const ack = await new Promise((resolve, reject) => {
+      ws.on('open', () => {
+        ws.send(encodeRelayDataFrame(createControlFrame('hello', {
+          accessToken: reg.accessToken,
+          deviceId: '01JGXQ000000000000000000S1',
+          role: 'host',
+          protocols: [1],
+          capabilities: [],
+        })))
+      })
+      ws.on('message', (d) => {
+        const f = decodeRelayDataFrame(d.toString())
+        if (f.type === 'hello.ack') resolve(f)
+      })
+      setTimeout(() => reject(new Error('hello.ack 超时')), 5000)
+    })
+    assert.equal(ack.payload.protocol, 1)
+    assert.equal(typeof ack.payload.serverVersion, 'string')
+    assert.ok(ack.payload.serverVersion.length > 0, 'serverVersion 不能为空')
+    assert.equal(typeof ack.payload.connectionSessionId, 'string')
+    assert.ok(ack.payload.heartbeatIntervalMs > 0)
+    assert.ok(ack.payload.maxControlFrameBytes > 0)
+    assert.ok(ack.payload.maxRelayFrameBytes > 0)
+    ws.close()
+  } finally {
+    await harness.close()
+  }
+})

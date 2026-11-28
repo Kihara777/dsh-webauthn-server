@@ -33,12 +33,20 @@
  * 登录拿到 accessToken，登记拿到设备记录，hello 把两者对起来。
  */
 import { WebSocketServer } from 'ws'
+import { readFileSync } from 'node:fs'
+
+/** 本中继的版本号，从 package.json 读 —— 别手写，手写的一定会漂。 */
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+/** 心跳间隔。30 秒是移动网络下的常用值：够频繁以早发现断线，又不至于耗电。 */
+const HEARTBEAT_INTERVAL_MS = 30_000
 import {
   createControlFrame,
   decodeControlFrame,
   decodeRelayDataFrame,
   encodeRelayDataFrame,
   MAX_RELAY_FRAME_BYTES,
+  MAX_CONTROL_FRAME_BYTES,
+  PROTOCOL_VERSION,
   HELLO_TIMEOUT_MS,
   WEBRTC_LEASE_MS,
   MAX_ICE_CANDIDATES_PER_CONNECTION,
@@ -228,7 +236,23 @@ export class Gateway {
     // **登记「这把钥匙正在被用」** —— credentialId 来自 accessToken 记录
     // （passkey 登录时写进去的）。密码登录的 token 没有它，于是不登记。
     this.activeCredentials?.attach(device.credentialId, device.deviceId, socket)
-    socket.send(encodeRelayDataFrame(createControlFrame('hello.ack', { protocols: [1] })))
+    // **hello.ack 有六个必填字段**（2026-11-29 修）。
+    //
+    // 原来只发了 `{ protocols: [1] }` —— 连字段名都不对。
+    // 而 `createControlFrame` **不校验发出的帧**（只校验收到的），
+    // 于是我们一直在给客户端发一个形状不合法的 ack，
+    // 而症状是客户端读 `serverVersion` 得到 undefined。
+    socket.send(encodeRelayDataFrame(createControlFrame('hello.ack', {
+      protocol: PROTOCOL_VERSION,
+      // 我们自己的版本号。**不该假装是上游的** —— 出问题时这行日志能分清是谁。
+      serverVersion: `dsh-passkey-remote/${VERSION}`,
+      // 这条连接的唯一标识。客户端用它区分重连与会话。
+      connectionSessionId: crypto.randomUUID(),
+      // 心跳间隔：客户端据此决定多久发一次 ping。
+      heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
+      maxControlFrameBytes: MAX_CONTROL_FRAME_BYTES,
+      maxRelayFrameBytes: MAX_RELAY_FRAME_BYTES,
+    })))
     this.log('device joined', { deviceId: device.deviceId, role: device.role })
     return record
   }
