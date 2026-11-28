@@ -135,8 +135,8 @@ export async function establishedLink(harness, hostId, clientId, { transports = 
   send(client, 'connect.request', {
     hostDeviceId: hostId, preferredTransports: transports, capabilities: [],
   })
-  await next(host) // connect.request
-  const incoming = await next(host) // connect.incoming
+  // **host 只收到 connect.incoming**（2026-11-29 起，client 的请求不再原样转发）
+  const incoming = await next(host)
   const connectionId = incoming.payload.connectionId
 
   send(host, 'connect.accepted', { connectionId, capabilities: [] })

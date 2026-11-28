@@ -37,8 +37,10 @@ async function linkReady(h, hostId, clientId, transports = ['p2p', 'relay']) {
   const hs = await join(h, hostId, 'host', { capabilities: [ATTENTION_SIGNAL_CAPABILITY] })
   const cs = await join(h, clientId, 'client')
   send(cs, 'connect.request', { hostDeviceId: hostId, preferredTransports: transports, capabilities: [] })
-  await next(hs) // connect.request
-  const incoming = await next(hs) // connect.incoming
+  // **host 只收到 connect.incoming**（2026-11-29 起）：
+  // client 的 connect.request 不再被原样转发 —— 那是多余的一份，
+  // 而且它没有 connectionId，host 按协议也读不出来。
+  const incoming = await next(hs)
   send(hs, 'connect.accepted', { connectionId: incoming.payload.connectionId, capabilities: [] })
   await next(cs)
   return { hs, cs, connectionId: incoming.payload.connectionId }
@@ -87,7 +89,7 @@ test('19 个控制帧逐个实调', async () => {
     const hs2 = await join(h1, '01JGXQ000000000000000000B1', 'host')
     const cs2 = await join(h1, '01JGXQ000000000000000000B2', 'client')
     send(cs2, 'connect.request', { hostDeviceId: '01JGXQ000000000000000000B1', preferredTransports: ['relay'], capabilities: [] })
-    await next(hs2); const inc2 = await next(hs2)
+    const inc2 = await next(hs2)
     send(hs2, 'connect.rejected', { connectionId: inc2.payload.connectionId, code: 'DENIED', message: 'no' })
     assert.equal((await next(cs2)).type, 'connect.rejected')
     seen.add('connect.rejected')

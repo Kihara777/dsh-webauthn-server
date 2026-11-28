@@ -29,7 +29,7 @@ async function pendingLink(h, hostId, clientId, transports = ['p2p', 'relay']) {
   send(client, 'connect.request', {
     hostDeviceId: hostId, preferredTransports: transports, capabilities: [],
   })
-  await next(host) // connect.request
+  // **host 只收到 connect.incoming**（2026-11-29 起，client 的请求不再原样转发）
   const incoming = await next(host)
   return { host, client, connectionId: incoming.payload.connectionId }
 }

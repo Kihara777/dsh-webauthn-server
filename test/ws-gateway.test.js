@@ -228,7 +228,7 @@ test('secure.handshake 在 accepted 之前发会被拒', async () => {
     const host = await join(harness, '01JGXQ000000000000000000R1', 'host')
     const client = await join(harness, '01JGXQ000000000000000000R2', 'client')
     send(client, 'connect.request', { hostDeviceId: '01JGXQ000000000000000000R1', preferredTransports: ['relay'], capabilities: [] })
-    await next(host)
+    // **host 只收到 connect.incoming**（2026-11-29 起）
     const inc = await next(host)
     // 跳过 accepted 直接握手
     send(client, 'secure.handshake', { connectionId: inc.payload.connectionId, targetDeviceId: '01JGXQ000000000000000000R1', step: 1, data: 'AAAA' })

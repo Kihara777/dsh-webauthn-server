@@ -336,7 +336,15 @@ export class Gateway {
         // **每端独立的 relay 计数器**：两端各自单调递增，中继分别记。
         counters: new Map(),
       })
-      host.socket.send(encodeRelayDataFrame(frame))
+      // **不要把 client 的 connect.request 原样转给 host**（2026-11-29 修）。
+      //
+      // 原来这里多发了一份，于是 host 收到**两条**：
+      //     connect.request  ← payload 里没有 connectionId（client 那份本来就没有）
+      //     connect.incoming ← 我们组装的那条，字段齐全
+      //
+      // 而 host 侧按协议只认 connect.incoming —— 多出来那条的表现是
+      // 「connectionId 是 undefined」，看起来像中继没生成 id。
+      //
       // `connect.incoming` 的 schema 字段多且必填；`clientIdentityKey`
       // **来自设备登记记录**（hello 的 schema 会剥掉这个字段）。
       const identityKey = device.identityKey
