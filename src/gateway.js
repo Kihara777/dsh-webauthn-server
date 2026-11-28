@@ -69,13 +69,18 @@ export class Gateway {
    * @param {(msg: string, detail?: object) => void} [options.log]
    * @param {string} [options.path]
    */
-  constructor({ httpServer, authenticateAccessToken, activeCredentials, log = () => {}, path = '/', helloTimeoutMs } = {}) {
+  constructor({ httpServer, authenticateAccessToken, activeCredentials, isCredentialUsable, log = () => {}, path = '/', helloTimeoutMs } = {}) {
     this.authenticateAccessToken = authenticateAccessToken
     /**
      * 「哪把钥匙正在被用」的运行态。**可选** —— 不传时连接照常工作，
      * 只是管理界面看不到「正在使用」（测试里也用它验证「不传不炸」）。
      */
     this.activeCredentials = activeCredentials
+    /**
+     * 可选：`(credentialId) => boolean`。返回 false 时拒绝连接。
+     * 不注入时不做这道检查（测试与纯网关场景）。
+     */
+    this.isCredentialUsable = isCredentialUsable
     /** 首帧超时。默认取协议常量；测试里注入更短的值来验「不鉴权就断开」。 */
     this.helloTimeoutMs = helloTimeoutMs ?? AWAIT_HELLO_MS
     this.log = log
@@ -178,6 +183,21 @@ export class Gateway {
     if (device === undefined || device.deviceId !== deviceId || device.role !== role) {
       this.#fail(socket, 'AUTH_INVALID')
       return undefined
+    }
+    // **待激活的凭据不能连**（2026-11-28）。
+    //
+    // 这是「绑定的最后一道人工闸」在连接侧的落点：拿到 token 不等于能连，
+    // 那把钥匙还必须已经在 host 面板上被启用过。
+    //
+    // 判据由调用方注入（`isCredentialUsable`），因为 gateway 不该知道
+    // 凭据库长什么样 —— 它只该问「这个 id 现在能用吗」。
+    if (device.credentialId !== undefined && this.isCredentialUsable !== undefined) {
+      if (!this.isCredentialUsable(device.credentialId)) {
+        // **用 AUTH_INVALID 而不是新码**：待激活的状态不该让客户端看出
+        // 「这把钥匙存在，只是还没启用」—— 那是一条信息。
+        this.#fail(socket, 'AUTH_INVALID')
+        return undefined
+      }
     }
     // ④ 协议版本协商。
     if (!Array.isArray(protocols) || !protocols.includes(1)) {

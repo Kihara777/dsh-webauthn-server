@@ -17,11 +17,20 @@ import { createControlFrame, encodeRelayDataFrame, decodeRelayDataFrame } from '
 import { closeAll, IDENTITY_KEY } from './support/ws.js'
 
 /** 登录 → 登记（带 credentialId）→ 连 WS，返回 socket 与用到的凭据。 */
-async function connectWithCredential(harness, { deviceId, credentialId }) {
+async function connectWithCredential(harness, { deviceId, credentialId, activate = true }) {
   const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
   })).json()
+
+  // **让那把钥匙可用**（2026-11-28：新绑定是待激活，连接侧会拒）。
+  // `activate: false` 时跳过 —— 那正是「待激活」那条测试要的状态。
+  if (credentialId !== undefined && activate) {
+    if (harness.credentials.get(credentialId) === undefined) {
+      harness.credentials.put({ credentialId, publicKey: 'pk', hostId: 'h', userName: 'h' })
+    }
+    harness.credentials.activate(credentialId)
+  }
 
   const reg = await (await fetch(`${harness.base}/api/v1/devices/register`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
@@ -130,6 +139,48 @@ test('断开之后那把钥匙不再标为「在用」', async () => {
     harness.activeCredentials.disconnect('cred-6')
     await new Promise((r) => setTimeout(r, 200))
     assert.equal(harness.activeCredentials.isActive('cred-6'), false)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('连接侧：待激活的凭据连不上 —— 拿到 token 不等于能用', async () => {
+  const harness = await createHarness()
+  try {
+    // 塞一条「待激活」的凭据进 host 的凭据库
+    harness.credentials.put({
+      credentialId: 'cred-pending', publicKey: 'pk', hostId: 'h', userName: 'h',
+    })
+    // 确认它确实是待激活
+    assert.equal(harness.credentials.isUsable('cred-pending'), false)
+
+    // **这一条是重点**：设备登记带了 credentialId，token 有效、deviceId 对得上，
+    // 但那把钥匙还没启用 —— 连接必须被拒。
+    const result = await connectWithCredential(harness, {
+      deviceId: '01JGXQ000000000000000000B1',
+      credentialId: 'cred-pending',
+      activate: false,
+    }).then(() => 'connected', (e) => 'rejected')
+
+    assert.equal(result, 'rejected', '待激活的凭据连上了 —— 最后一道闸漏了')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('连接侧：启用之后就能连', async () => {
+  const harness = await createHarness()
+  try {
+    harness.credentials.put({ credentialId: 'cred-ok', publicKey: 'pk', hostId: 'h', userName: 'h' })
+    harness.credentials.activate('cred-ok')
+    assert.equal(harness.credentials.isUsable('cred-ok'), true)
+
+    const { ws } = await connectWithCredential(harness, {
+      deviceId: '01JGXQ000000000000000000B2',
+      credentialId: 'cred-ok',
+    })
+    assert.equal(harness.activeCredentials.isActive('cred-ok'), true)
+    ws.close()
   } finally {
     await harness.close()
   }

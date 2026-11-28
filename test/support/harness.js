@@ -125,6 +125,9 @@ export async function createHarness(options = {}) {
   const gateway = new Gateway({
     httpServer: server,
     activeCredentials,
+    // **待激活的凭据不能连** —— 这道闸放在网关侧，因为它问的是
+    // 「这个 credentialId 现在能用吗」，而凭据库在 host 那边。
+    isCredentialUsable: (id) => credentials.isUsable(id),
     authenticateAccessToken: (t) => {
       const record = state.accessTokens.get(t)
       // **只有设备令牌能用**：账号令牌是 REST 的，不能拿去开 WS。

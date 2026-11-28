@@ -16,6 +16,11 @@ import { createRelayServer } from './server.js'
 import { Gateway } from './gateway.js'
 import { PasskeyService } from './passkey.js'
 import { AccountTokens, ActiveCredentials } from './account-tokens.js'
+import { HostCredentialStore } from './host-credentials.js'
+import { BindingSessions } from './binding-sessions.js'
+import { BindApi } from './bind-api.js'
+import { AdminApi } from './admin-api.js'
+import { renderAdminPage } from './admin-page.js'
 
 const PORT = Number(process.env.PORT ?? 8899)
 /**
@@ -43,6 +48,11 @@ const RP_ORIGIN = process.env.RP_ORIGIN ?? `http://localhost:${PORT}`
 // 而 `main.js` 自己的默认仍是回环。
 const BIND = process.env.BIND ?? '127.0.0.1'
 const ACCOUNT = process.env.PROBE_ACCOUNT ?? 'probe@local.test'
+
+/** 账户令牌表。**内存、重启即失效。** 它记着「这个 token 来自哪把钥匙」。 */
+const accountTokens = new AccountTokens()
+/** 「哪把钥匙正在被用」—— 管理界面排序与断开要用。 */
+const activeCredentials = new ActiveCredentials()
 const PASSWORD = process.env.PROBE_PASSWORD ?? 'probe-only-local-2026'
 
 /** 内存里的 session 表。**重启即失效**——探测用，不落盘。 */
@@ -118,10 +128,29 @@ const passkey = new PasskeyService({ rpID: RP_ID, origin: RP_ORIGIN })
  * 要不要做取决于 `STRIP_PREFIX`（默认 `/passkey`）。
  */
 const STRIP_PREFIX = process.env.STRIP_PREFIX ?? '/passkey'
+// ── 管理面板的底层 ────────────────────────────────────────────────
+const hostId = process.env.HOST_ID ?? 'dev-host'
+const hostName = process.env.HOST_NAME ?? 'localhost'
+// **凭据库落盘**：这是唯一持久化的东西，重启后绑定还在。
+const credentials = new HostCredentialStore(process.env.CREDENTIALS_PATH ?? './data/credentials.json')
+const bindSessions = new BindingSessions()
+const bindApi = new BindApi({
+  sessions: bindSessions,
+  passkey,
+  credentials,
+  hostId,
+  // server 上的绑定页（之后会真的存在；现在只用于生成跳转地址）
+  bindBaseUrl: process.env.BIND_BASE_URL ?? 'https://dsh.g41.moe/passkey/bind',
+  returnUrlAllowlist: (process.env.RETURN_URL_ALLOWLIST ?? '').split(',').filter(Boolean),
+})
+const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId })
+
 const inner = createRelayServer({
   login,
   register,
   passkey,
+  admin,
+  adminPage: () => renderAdminPage({ hostId, hostName }),
   log: (message, detail) => console.log(`[relay] ${message}`, detail ?? ''),
 })
 
