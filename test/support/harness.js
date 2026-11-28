@@ -21,6 +21,14 @@
 import { createRelayServer } from '../../src/server.js'
 import { Gateway } from '../../src/gateway.js'
 import { AccountTokens, ActiveCredentials } from '../../src/account-tokens.js'
+import { HostCredentialStore } from '../../src/host-credentials.js'
+import { AdminApi } from '../../src/admin-api.js'
+import { BindApi } from '../../src/bind-api.js'
+import { BindingSessions } from '../../src/binding-sessions.js'
+import { renderAdminPage } from '../../src/admin-page.js'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as joinPath } from 'node:path'
 import { PasskeyService } from '../../src/passkey.js'
 import { randomBytes } from 'node:crypto'
 
@@ -89,12 +97,30 @@ export async function createHarness(options = {}) {
     origin: options.origin ?? 'http://localhost',
   })
 
-  const server = createRelayServer({ login, register, passkey })
-
   // **「哪把钥匙正在被用」的运行态** —— 管理界面与断开都靠它。
   const activeCredentials = new ActiveCredentials()
   // 账户令牌表：passkey 登录时记下 credentialId
   const accountTokens = new AccountTokens()
+
+  // 管理面板：host 端的凭据库（临时目录）+ AdminApi
+  const credentials = new HostCredentialStore(joinPath(mkdtempSync(joinPath(tmpdir(), 'harness-')), 'creds.json'))
+  const hostId = options.hostId ?? '01JGXQ000000000000000000AA'
+  // **BindApi 要有真的**：绑定端点的 returnUrl 校验在它里面，
+  // 传 undefined 会让整个端点变成 BINDING_DISABLED —— 那测试的就不是校验了。
+  const bindApi = new BindApi({
+    sessions: new BindingSessions(),
+    passkey,
+    credentials,
+    hostId,
+    bindBaseUrl: 'https://relay.test/passkey/bind',
+    returnUrlAllowlist: [],
+  })
+  const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId })
+
+  const server = createRelayServer({
+    login, register, passkey, admin,
+    adminPage: () => renderAdminPage({ hostId, hostName: 'harness' }),
+  })
 
   const gateway = new Gateway({
     httpServer: server,
@@ -118,6 +144,7 @@ export async function createHarness(options = {}) {
     ws: `ws://127.0.0.1:${port}/`,
     state,
     passkey,
+    credentials,
     activeCredentials,
     accountTokens,
     close: async () => {

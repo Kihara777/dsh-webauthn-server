@@ -214,7 +214,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -316,6 +316,40 @@ export function createRelayServer({ login, register, passkey, log = () => {} } =
           return json(res, 200, { account: result.account, credentialId: result.credentialId })
         }
         return json(res, 404, { error: { code: 'NOT_IMPLEMENTED', action } })
+      }
+
+      // ── host 管理面板 ────────────────────────────────────────────
+      //
+      // **它在 host 而不在 server**：中继是公网入口，上面任何管理界面
+      // 都是扩大了的攻击面。而 host 在本地、只有主人能碰。
+      if (admin !== undefined && (path === '/admin' || path.startsWith('/admin/'))) {
+        // 面板本身（HTML）
+        if (req.method === 'GET' && (path === '/admin' || path === '/admin/')) {
+          return html(res, 200, adminPage())
+        }
+        // 面板背后的 JSON 接口
+        const action = path.slice('/admin/'.length)
+        if (req.method === 'GET' && action === 'api/devices') {
+          return json(res, 200, { ok: true, devices: admin.list() })
+        }
+        if (req.method === 'POST' && (action === 'api/revoke' || action === 'api/disconnect' || action === 'api/rename')) {
+          const body = await readBody(req)
+          const credentialId = body?.credentialId
+          if (typeof credentialId !== 'string') {
+            return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
+          }
+          const fn = action === 'api/revoke' ? admin.revoke
+            : action === 'api/disconnect' ? admin.disconnect
+              : (id) => admin.rename(id, body.name)
+          const result = fn.call(admin, credentialId)
+          return json(res, result.ok ? 200 : 409, result)
+        }
+        if (req.method === 'POST' && action === 'api/bind') {
+          const body = await readBody(req)
+          const result = admin.startBinding({ returnUrl: body?.returnUrl, label: body?.label })
+          return json(res, result.ok ? 200 : 400, result)
+        }
+        return json(res, 404, { ok: false, code: 'NOT_IMPLEMENTED', action })
       }
 
       // 其余端点还没实现。**明确 404，不要假装成功**——
