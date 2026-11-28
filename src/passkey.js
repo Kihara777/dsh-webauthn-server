@@ -182,6 +182,10 @@ export class PasskeyService {
       userName: accountName,
       displayName: displayName ?? accountName,
       hostId,
+      // **公钥与计数器要交出去**：绑定流程里它们得写进 host 的凭据库，
+      // 否则验证 assertion 时没东西可验。这里给的是 base64url 字符串。
+      publicKey: Buffer.from(credential.publicKey).toString('base64url'),
+      counter: credential.counter,
     }
   }
 
