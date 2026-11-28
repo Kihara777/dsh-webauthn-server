@@ -151,6 +151,18 @@ const inner = createRelayServer({
   passkey,
   admin,
   adminPage: () => renderAdminPage({ hostId, hostName }),
+  // **单台查询**（不是目录，见 server.js 那段注释）。
+  //
+  // 在线状态来自 gateway 的连接表 —— 那是唯一知道「谁真的连着」的地方。
+  // **不能只看 devices Map**：登记过的设备可能早就掉线了。
+  deviceLookup: (deviceId) => {
+    const device = devices.get(deviceId)
+    if (device === undefined) return undefined
+    return {
+      ...device,
+      online: gateway.connectionsHas?.(deviceId) ?? false,
+    }
+  },
   log: (message, detail) => console.log(`[relay] ${message}`, detail ?? ''),
 })
 

@@ -569,6 +569,17 @@ export class Gateway {
    * 在测试里这个症状是「断言早过了、测试却超时」—— 因为卡在 `finally`
    * 的 `harness.close()` 上，而不是被测逻辑本身。
    */
+  /**
+   * 这个设备现在连着吗。
+   *
+   * **只读**：查询方（REST 端点）不该能改连接表。
+   * 而在线状态的唯一真相在这里 —— `devices` 表里登记过的设备
+   * 可能早就掉线了。
+   */
+  connectionsHas(deviceId) {
+    return this.connections.has(deviceId)
+  }
+
   close() {
     for (const client of this.wss.clients) {
       try {

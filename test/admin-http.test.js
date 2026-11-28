@@ -85,3 +85,40 @@ test('未知的 admin 子路径 → 404，不是静默成功', withHarness(async
   assert.equal(res.status, 404)
   assert.equal((await res.json()).code, 'NOT_IMPLEMENTED')
 }))
+
+// ── 单台设备查询（不是目录）────────────────────────────────────
+
+test('GET /api/v1/devices/:id 返回 identityKey 与在线状态', withHarness(async (harness) => {
+  const deviceId = '01JGXQ000000000000000000D1'
+  // 登记一台 host
+  const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
+  })).json()
+  await fetch(`${harness.base}/api/v1/devices/register`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
+    body: JSON.stringify({ v: 1, device: { deviceId, name: 'h', role: 'host', platform: 'linux', identityKey: 'A'.repeat(43) } }),
+  })
+
+  const res = await fetch(`${harness.base}/api/v1/devices/${deviceId}`)
+  assert.equal(res.status, 200)
+  const body = await res.json()
+  // **identityKey 必须在** —— client 靠它发起 Noise 握手。
+  assert.equal(body.identityKey, 'A'.repeat(43))
+  // 没连 WS，所以离线
+  assert.equal(body.online, false)
+}))
+
+test('不存在的设备 → 404，不是「存在但离线」', withHarness(async (harness) => {
+  const res = await fetch(`${harness.base}/api/v1/devices/01JGXQ000000000000000000ZZ`)
+  // 两种情形对 client 的意义不同：不存在 = 这个 hostId 是错的；
+  // 离线 = 找对了但人不在。
+  assert.equal(res.status, 404)
+  assert.equal((await res.json()).error.code, 'DEVICE_NOT_FOUND')
+}))
+
+test('没有列表端点 —— 我们的客户端不从列表选 host', withHarness(async (harness) => {
+  const res = await fetch(`${harness.base}/api/v1/devices`)
+  // 上游有这一条；我们刻意没有：选择已经在 passkey 里做完了。
+  assert.equal(res.status, 404)
+}))

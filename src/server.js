@@ -215,7 +215,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, admin, adminPage, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -281,6 +281,38 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         })
         res.end(html)
         return undefined
+      }
+
+      // ── 单台设备查询（**不是目录**）──────────────────────────────
+      //
+      // ## 与上游的区别（2026-11-29 她定的）
+      //
+      // 上游有 `GET /api/v1/devices` 列出**所有** host，用户在列表里选一台。
+      // 我们的客户端不这样：**它已经从 passkey 里知道 hostId 了**
+      // （钥匙里那条记录就是它），所以它只需要问「这一台在不在」。
+      //
+      // **不实现列表端点**：没人用，而多一个端点就多一处能说错话的地方。
+      //
+      // 返回里必须有 `identityKey` —— client 靠它发起 Noise 握手，
+      // 而控制帧里没有这个字段（协议里就没有）。
+      const deviceMatch = /^\/api\/v1\/devices\/([^/]+)$/.exec(path)
+      if (req.method === 'GET' && deviceMatch !== null && deviceLookup !== undefined) {
+        const deviceId = decodeURIComponent(deviceMatch[1])
+        const found = deviceLookup(deviceId)
+        if (found === undefined) {
+          // **不在就是 404**，不要说「存在但离线」—— 两种情形对 client 的意义不同。
+          return json(res, 404, { error: { code: 'DEVICE_NOT_FOUND' } })
+        }
+        return json(res, 200, {
+          deviceId: found.deviceId,
+          name: found.name,
+          platform: found.platform,
+          role: found.role,
+          identityKey: found.identityKey,
+          // **在线是列表端点给不了的实时信息**，而 client 要不要尝试连接取决于它。
+          online: found.online === true,
+          ...(found.lastSeenAt === undefined ? {} : { lastSeenAt: found.lastSeenAt }),
+        })
       }
 
       // ── 安全密钥（WebAuthn）──────────────────────────────────────

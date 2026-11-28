@@ -117,9 +117,17 @@ export async function createHarness(options = {}) {
   })
   const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId })
 
+  // **deviceLookup 依赖 gateway**（在线状态的唯一真相），
+  // 而 gateway 又需要 server —— 所以用一次间接引用打破先后。
+  let gatewayRef
   const server = createRelayServer({
     login, register, passkey, admin,
     adminPage: () => renderAdminPage({ hostId, hostName: 'harness' }),
+    deviceLookup: (deviceId) => {
+      const device = state.devices.get(deviceId)
+      if (device === undefined) return undefined
+      return { ...device, online: gatewayRef?.connectionsHas?.(deviceId) ?? false }
+    },
   })
 
   const gateway = new Gateway({
@@ -138,6 +146,8 @@ export async function createHarness(options = {}) {
     // 测试里也把网关日志打出来：否则「没收到帧」只能靠猜。
     log: options.log ?? (() => {}),
   })
+  // 回填：deviceLookup 在 server 构造时就注册了，而 gateway 那时还没有。
+  gatewayRef = gateway
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address()
