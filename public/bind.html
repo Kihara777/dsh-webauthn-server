@@ -75,9 +75,10 @@
   var params = new URLSearchParams(location.hash.slice(1))
   var p = params.get('p')
   var c = params.get('c')
+  var o = params.get('o')
   var r = params.get('r')
 
-  if (!p || !c || !r) {
+  if (!p || !o || !r) {
     log('缺少参数。', 'bad')
     log('这个页面必须从 host 的管理面板点「绑定」打开 ——')
     log('直接访问它（不带 #p / #c / #r）什么也做不了。')
@@ -100,28 +101,30 @@
 
   // 2. 做 WebAuthn。
   //
-  // **只传最小的两个字段**：challenge 与 rp。user 那部分由 host 在
-  // options 里给出更好，但 host 此时还联系不上 —— 所以这里用
-  // pendingId 当临时 user id，host 那边会以它自己存的那份为准。
-  navigator.credentials.create({
-    publicKey: {
-      challenge: fromB64url(c),
-      rp: { name: 'DSH Remote', id: rpIdFromReturnUrl(r) },
-      user: {
-        // 不用正则：这一页刻意一处正则字面量都不写（见文件头）。
-        id: fromB64url(p.split('-').join('').slice(0, 32) || p),
-        name: 'dsh-remote',
-        displayName: 'DSH Remote',
-      },
-      pubKeyCredParams: [
-        { type: 'public-key', alg: -7 },   // ES256
-        { type: 'public-key', alg: -257 }, // RS256
-      ],
-      authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
-      timeout: 120000,
-      attestation: 'none',
-    },
-  }).then(function (cred) {
+  // ## 用 host 给的那份 options，不自己编（2026-11-28 修）
+  //
+  // 原来这一页自己编了一份 user —— 于是钥匙里记下的是 `dsh-remote`，
+  // 而**设计要的是 hostId 与 host name**（截图里能直接看到那个差异）。
+  //
+  // 现在 options 整份从 fragment 来，而 fragment 不经过任何服务器。
+  var publicKey
+  try {
+    var json = new TextDecoder().decode(fromB64url(o))
+    publicKey = JSON.parse(json)
+    // **二进制字段要还原**：JSON 里它们是 base64url 字符串。
+    publicKey.challenge = fromB64url(publicKey.challenge)
+    if (publicKey.user && publicKey.user.id) publicKey.user.id = fromB64url(publicKey.user.id)
+    if (publicKey.excludeCredentials) {
+      publicKey.excludeCredentials = publicKey.excludeCredentials.map(function (cr) {
+        return { type: cr.type, id: fromB64url(cr.id), transports: cr.transports }
+      })
+    }
+  } catch (e) {
+    log('✘ host 给的选项解析失败：' + e.message, 'bad')
+    return
+  }
+
+  navigator.credentials.create({ publicKey: publicKey }).then(function (cred) {
     log('✔ 钥匙已响应，正在交回 host…', 'ok')
 
     var payload = {
@@ -143,11 +146,5 @@
     log('✘ ' + (e && e.message ? e.message : String(e)), 'bad')
   })
 
-  // rpID 必须是**发起这次绑定的那个 host 的域名**。
-  // 但跳转目标 r 是 host 的面板地址（harukax.lan），不是中继的域名 ——
-  // 而 WebAuthn 要求 rpID 与**当前页面**同域。所以这里用当前页面的 hostname。
-  function rpIdFromReturnUrl() {
-    return location.hostname
-  }
 })()
 </script>

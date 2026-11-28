@@ -62,3 +62,19 @@ test('缺参数时给出可读的说明，而不是静默失败', () => {
 test('检查安全上下文 —— 不然只有一句 Cannot read properties of undefined', () => {
   assert.ok(script.includes('isSecureContext'), '没检查安全上下文')
 })
+
+test('用 host 给的 options，不自己编 user', () => {
+  // 2026-11-28：原来这一页自己编了 user，于是钥匙里记下的是 dsh-remote，
+  // 而设计要的是 hostId 与 host name。
+  assert.ok(script.includes("params.get('o')"), '没有读 options')
+  assert.ok(script.includes('publicKey.user.id'), '没有还原 user.id')
+  // 不许再出现硬编码的 userName。
+  assert.ok(!script.includes("name: 'dsh-remote'"), '还在自己编 userName')
+  assert.ok(!script.includes('displayName: \'DSH Remote\''), '还在自己编 displayName')
+})
+
+test('缺 options 时明确拒绝，不静默降级', () => {
+  // 旧版链接只有 c 没有 o。**静默降级会记下错误的信息**，
+  // 而那正是这条修正要解决的问题。
+  assert.ok(script.includes("!p || !o || !r"), '缺 options 时没有拒绝')
+})
