@@ -9,7 +9,8 @@
     "start": "node src/main.js",
     "test": "node --test --test-timeout=30000 \"test/**/*.test.js\"",
     "test:unit": "node --test --test-timeout=15000 test/unit/*.test.js",
-    "test:manual": "node test/manual/*.mjs"
+    "test:manual": "node test/manual/*.mjs",
+    "test:e2e": "node --test --test-timeout=60000 test/e2e-tunnel.test.js test/ws-*.test.js"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.1.0",
