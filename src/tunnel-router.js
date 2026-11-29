@@ -184,3 +184,22 @@ export function createTunnelRouter({ sessions, registry, log = () => {} }) {
     return true
   }
 }
+
+/**
+ * ## 关于「同一个浏览器只能连一台 host」
+ *
+ * 这是 **2026-11-29 她确认的取舍**，理由不是偷懒：
+ *
+ *     dsh 前端    发硬编码的 `/api/...`   ← 没有 basePath 可配
+ *     cookie      域名级，一个浏览器一份
+ *         ↓
+ *     两条加起来：**同一个浏览器同时连两台在 HTTP 层做不到**
+ *         （除非用子域名，而我们的设计明确不要子域名）
+ *
+ * 所以「切到另一台」= 重新走一次 passkey 验证，cookie 被覆盖。
+ * 那也正是「一次验证 = 一次选择」的自然含义。
+ *
+ * 这条约束写在这里而不是只写在提交信息里 —— 因为它是一个
+ * **用户可感知的产品行为**，而产品行为不该只活在 commit 里。
+ */
+export const ONE_HOST_PER_BROWSER = 'by-design-2026-11-29'
