@@ -39,15 +39,17 @@ export class TunnelTokens {
   /**
    * 发一个凭证。
    *
-   * @param {{ hostId: string, userHandle: string }} options
+   * @param {{ hostId: string, userHandle: string, tunnelId: string }} options
    * @returns {string} 43 字符的 base64url（与上游 connectToken 同长度）
    */
-  issue({ hostId, userHandle }) {
+  issue({ hostId, userHandle, tunnelId }) {
     if (typeof hostId !== 'string' || hostId === '') throw new TypeError('issue: hostId 不能为空')
+    if (typeof tunnelId !== 'string' || tunnelId === '') throw new TypeError('issue: tunnelId 不能为空')
     if (typeof userHandle !== 'string' || userHandle === '') throw new TypeError('issue: userHandle 不能为空')
     // **32 字节 → 43 字符 base64url**，正好是上游那个正则的长度。
     const token = randomBytes(32).toString('base64url')
-    this.entries.set(token, { hostId, userHandle, expiresAt: Date.now() + this.ttlMs })
+    // **tunnelId 一起存**：拨号时要核对「用 A 的凭证拨 B 的隧道」。
+    this.entries.set(token, { hostId, userHandle, tunnelId, expiresAt: Date.now() + this.ttlMs })
     this.#sweep()
     return token
   }
@@ -56,7 +58,7 @@ export class TunnelTokens {
    * 核销一个凭证。**用过即废** —— 无论后面拨号成不成功。
    *
    * @param {string} token
-   * @returns {{ hostId: string, userHandle: string } | undefined}
+   * @returns {{ hostId: string, userHandle: string, tunnelId: string } | undefined}
    */
   consume(token) {
     if (typeof token !== 'string' || token === '') return undefined
@@ -65,7 +67,7 @@ export class TunnelTokens {
     // **先删再判断过期**：过期的也不该留着被反复尝试。
     this.entries.delete(token)
     if (entry.expiresAt <= Date.now()) return undefined
-    return { hostId: entry.hostId, userHandle: entry.userHandle }
+    return { hostId: entry.hostId, userHandle: entry.userHandle, tunnelId: entry.tunnelId }
   }
 
   /** 清掉过期的（防止长期不拨号把表撑大）。 */
