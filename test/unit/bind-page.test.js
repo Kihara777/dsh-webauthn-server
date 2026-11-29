@@ -78,3 +78,26 @@ test('缺 options 时明确拒绝，不静默降级', () => {
   // 而那正是这条修正要解决的问题。
   assert.ok(script.includes("!p || !o || !r"), '缺 options 时没有拒绝')
 })
+
+test('页面支持 get 模式 —— 登录也走同一条纯静态路径', () => {
+  const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
+  // **逻辑在本地完成**：这一页不许发任何请求。
+  assert.equal(/fetch\s*\(/.test(html), false, '页面发起了网络请求')
+  assert.equal(/XMLHttpRequest/.test(html), false)
+  assert.equal(/navigator\.sendBeacon/.test(html), false)
+
+  // 两种模式都必须走 «读 fragment → WebAuthn → 跳回»
+  assert.match(html, /credentials\.create\(/)
+  assert.match(html, /credentials\.get\(/)
+  // 结果都经 fragment 回去，且用 replace（不留历史）
+  assert.match(html, /location\.replace\(/)
+  // 结果经 `'#' + key` 拼进 fragment，而 get 模式传的 key 是 'asm'。
+  assert.match(html, /'asm'/, '登录结果没有走 fragment')
+})
+
+test('登录结果里的 userHandle 允许为 null', () => {
+  const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
+  // 有些验证器不返回 userHandle。**那不代表失败** —— discoverable 凭据
+  // 会把 userHandle 编进 authenticatorData，由验证方解析。
+  assert.match(html, /userHandle: cred\.response\.userHandle \? b64url\(cred\.response\.userHandle\) : null/)
+})

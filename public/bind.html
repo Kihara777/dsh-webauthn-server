@@ -77,6 +77,9 @@
   var c = params.get('c')
   var o = params.get('o')
   var r = params.get('r')
+  // mode：create（绑定，默认）或 get（登录）。
+  // **两种都用同一页、同一条路**：逻辑本地做，结果进 fragment 跳回去。
+  var mode = params.get('m') || 'create'
 
   if (!p || !o || !r) {
     log('缺少参数。', 'bad')
@@ -124,6 +127,39 @@
     return
   }
 
+  function back(payload, key) {
+    var encoded = b64url(new TextEncoder().encode(JSON.stringify(payload)))
+    // **跳回 host**，数据带在 fragment 里 —— 不经过中继的网络栈。
+    // 用 replace 而不是 assign：**别把凭据留在浏览器历史里**。
+    location.replace(r + '#' + key + '=' + encoded + '&p=' + encodeURIComponent(p))
+  }
+
+  if (mode === 'get') {
+    // ── 登录：只要一个 assertion ──────────────────────────────
+    if (publicKey.allowCredentials) {
+      publicKey.allowCredentials = publicKey.allowCredentials.map(function (cr) {
+        return { type: cr.type, id: fromB64url(cr.id), transports: cr.transports }
+      })
+    }
+    navigator.credentials.get({ publicKey: publicKey }).then(function (cred) {
+      log('✔ 钥匙已响应，正在交回 host…', 'ok')
+      back({
+        id: cred.id,
+        rawId: b64url(cred.rawId),
+        type: cred.type,
+        response: {
+          clientDataJSON: b64url(cred.response.clientDataJSON),
+          authenticatorData: b64url(cred.response.authenticatorData),
+          signature: b64url(cred.response.signature),
+          userHandle: cred.response.userHandle ? b64url(cred.response.userHandle) : null,
+        },
+      }, 'asm')
+    }).catch(function (e) {
+      log('✘ ' + (e && e.message ? e.message : String(e)), 'bad')
+    })
+    return
+  }
+
   navigator.credentials.create({ publicKey: publicKey }).then(function (cred) {
     log('✔ 钥匙已响应，正在交回 host…', 'ok')
 
@@ -138,10 +174,7 @@
       },
     }
 
-    var encoded = b64url(new TextEncoder().encode(JSON.stringify(payload)))
-    // **跳回 host**，数据带在 fragment 里 —— 不经过中继的网络栈。
-    // 用 replace 而不是 assign：**别把 attestation 留在浏览器历史里**。
-    location.replace(r + '#att=' + encoded + '&p=' + encodeURIComponent(p))
+    back(payload, 'att')
   }).catch(function (e) {
     log('✘ ' + (e && e.message ? e.message : String(e)), 'bad')
   })

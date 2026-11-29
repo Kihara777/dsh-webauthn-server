@@ -33,6 +33,27 @@
  * 登录拿到 accessToken，登记拿到设备记录，hello 把两者对起来。
  */
 import { WebSocketServer } from 'ws'
+
+/**
+ * ## client 身份扩展（2026-11-29，三端同版本才生效）
+ *
+ * host 需要知道「这个 client 有资格连我吗」，而不是只信中继一句话。
+ * 所以中继把 client 登录时那次 WebAuthn assertion **转给 host**，
+ * 由 host 用自己凭据库里的公钥复验一遍。
+ *
+ * ## 为什么走能力协商而不是无条件带
+ *
+ * 两端都报了能力，中继才带这个字段 —— **旧端不会被这一扩展打断**，
+ * 因为它根本没见过这个字段。而 schema 会剥掉它不认识的字段，
+ * 所以旧端甚至不会「以为自己收到了什么」。
+ *
+ * ## 为什么不算违反零存储
+ *
+ * client 登录时 assertion 必然经过中继（中继要验证它）。
+ * **它早就经过了，只是没存。** 转给 host 不增加泄漏面，
+ * 只是把「中继说了算」变成「中继说 + host 自己验一遍」。
+ */
+export const CLIENT_ASSERTION_CAPABILITY = 'client-assertion.v1'
 import { readFileSync } from 'node:fs'
 
 /** 本中继的版本号，从 package.json 读 —— 别手写，手写的一定会漂。 */
@@ -231,6 +252,14 @@ export class Gateway {
       credentialId: device.credentialId,
       // **能力协商结果要塞进记录**：attention 的门控要用它。
       capabilities: Array.isArray(payload.capabilities) ? payload.capabilities : [],
+      // **client 的身份断言**（2026-11-29）：它登录时那次 WebAuthn 的结果。
+      // 中继验过连接本身（accessToken），而这份断言是给 **host** 用的 ——
+      // host 拿它去复验「这个 client 确实持有那把钥匙的私钥」。
+      //
+      // **只活在这条连接里**：连接一断，记录就没了。不落盘、不进数据库。
+      ...(typeof payload.assertion === 'object' && payload.assertion !== null
+        ? { assertion: payload.assertion }
+        : {}),
     }
     this.connections.set(device.deviceId, record)
     // **登记「这把钥匙正在被用」** —— credentialId 来自 accessToken 记录
@@ -375,6 +404,12 @@ export class Gateway {
       if (typeof identityKey !== 'string') {
         return this.#fail(socket, 'INVALID_MESSAGE', 'client has no identityKey')
       }
+      // **两端都报了能力才带** —— 旧端不会被这一扩展打断。
+      const supportsAssertion = (device.capabilities ?? []).includes(CLIENT_ASSERTION_CAPABILITY)
+        && (host.capabilities ?? []).includes(CLIENT_ASSERTION_CAPABILITY)
+      // **来自 client 的 hello 记录，不存储**：那份 assertion 是 client
+      // 在 hello 里交上来的，中继验过之后只留到这条连接结束。
+      const clientAssertion = supportsAssertion ? device.assertion : undefined
       host.socket.send(encodeRelayDataFrame(createControlFrame('connect.incoming', {
         connectionId,
         clientDeviceId: device.deviceId,
@@ -382,6 +417,7 @@ export class Gateway {
         authorization: 'account',
         preferredTransports: payload.preferredTransports?.length ? payload.preferredTransports : ['relay'],
         relayEpoch: 0,
+        ...(clientAssertion === undefined ? {} : { clientAssertion }),
       })))
       this.log('connect opened', { connectionId, client: device.deviceId, host: hostId })
       return
