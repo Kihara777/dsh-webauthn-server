@@ -50,6 +50,15 @@ export async function createHarness(options = {}) {
 
   const token = (n = 32) => randomBytes(n).toString('hex').slice(0, n)
 
+  /**
+   * harness 自己的登录。
+   *
+   * **它刻意绕过 PROBE_* 开关**：其余一百多项测试都靠它拿 token，
+   * 而那条开关存在的理由是「生产不该有密码登录」—— 测试环境当然要开。
+   *
+   * 而「开关关掉会怎样」由 `admin-http.test.js` 里那条单独测
+   * （它走 main.js 的 login，不走这里）。
+   */
   const login = async (body) => {
     const account = typeof body?.email === 'string' ? body.email.trim() : ''
     const password = typeof body?.password === 'string' ? body.password : ''

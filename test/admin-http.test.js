@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createHarness } from './support/harness.js'
 
 const withHarness = (fn) => async () => {
@@ -122,3 +123,17 @@ test('没有列表端点 —— 我们的客户端不从列表选 host', withHar
   // 上游有这一条；我们刻意没有：选择已经在 passkey 里做完了。
   assert.equal(res.status, 404)
 }))
+
+test('密码登录必须显式开启 —— 由源码约定保证', () => {
+  // 行为测试走不通：harness 自己实现了 login（其余测试靠它），
+  // 所以「开关关掉会怎样」在本套测试里观察不到。
+  //
+  // 而这件事**不能没有判据** —— 它是「生产里会不会有一条密码后门」的问题。
+  // 所以盯源码：开关存在、且 login 里确实检查了它。
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('PASSWORD_LOGIN_ENABLED'), '没有密码登录开关')
+  assert.match(src, /if \(!PASSWORD_LOGIN_ENABLED\) return/, 'login 里没有检查开关')
+  // 两个环境变量都必须**没有默认值** —— 有默认值等于自动开启。
+  assert.ok(!/PROBE_ACCOUNT \?\?/.test(src), 'PROBE_ACCOUNT 有默认值 —— 等于默认开启')
+  assert.ok(!/PROBE_PASSWORD \?\?/.test(src), 'PROBE_PASSWORD 有默认值')
+})

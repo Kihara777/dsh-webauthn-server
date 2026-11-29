@@ -47,13 +47,31 @@ const RP_ORIGIN = process.env.RP_ORIGIN ?? `http://localhost:${PORT}`
 // 但 `::` 也会暴露到公网 IPv6 —— 所以这个默认值只在**显式**设置 BIND 时生效，
 // 而 `main.js` 自己的默认仍是回环。
 const BIND = process.env.BIND ?? '127.0.0.1'
-const ACCOUNT = process.env.PROBE_ACCOUNT ?? 'probe@local.test'
+
+/**
+ * ## 密码登录：**仅用于测试与开发**（2026-11-29 她定的 A 方案）
+ *
+ * 设计里不该有密码 —— 身份来自安全密钥。但端到端测试需要一条
+ * **稳定、可脚本化**的路径：passkey 需要真人碰钥匙，测不了。
+ *
+ * 所以它保留，但受两个条件约束：
+ *
+ *     ① **必须显式开启**：`PROBE_ACCOUNT` 与 `PROBE_PASSWORD` 都要设。
+ *        生产部署不设，于是 `/api/v1/auth/login` 对任何输入都返回 401。
+ *     ② 启动时打一行显眼的日志 —— 免得有人在生产里开着它而不知道。
+ *
+ * **将来移除时**：删掉这段、删掉 `login()` 里的密码分支、
+ * 删掉 `scripts/probe-*.mjs` 的登录步骤。它们是一组，不能只删一处。
+ */
+const ACCOUNT = process.env.PROBE_ACCOUNT
+const PASSWORD = process.env.PROBE_PASSWORD
+const PASSWORD_LOGIN_ENABLED = typeof ACCOUNT === 'string' && ACCOUNT !== ''
+  && typeof PASSWORD === 'string' && PASSWORD !== ''
 
 /** 账户令牌表。**内存、重启即失效。** 它记着「这个 token 来自哪把钥匙」。 */
 const accountTokens = new AccountTokens()
 /** 「哪把钥匙正在被用」—— 管理界面排序与断开要用。 */
 const activeCredentials = new ActiveCredentials()
-const PASSWORD = process.env.PROBE_PASSWORD ?? 'probe-only-local-2026'
 
 /** 内存里的 session 表。**重启即失效**——探测用，不落盘。 */
 const tokens = new Map()
@@ -62,6 +80,8 @@ async function login(body) {
   const account = typeof body?.email === 'string' ? body.email.trim() : ''
   const password = typeof body?.password === 'string' ? body.password : ''
   if (!account || !password) return { ok: false, code: 'INVALID_MESSAGE', status: 400 }
+  // **没开启就一律拒**：连「有没有这个账号」都不该泄漏。
+  if (!PASSWORD_LOGIN_ENABLED) return { ok: false, code: 'AUTH_INVALID', status: 401 }
   if (account !== ACCOUNT || password !== PASSWORD) {
     // **不要在错误里区分「账号不存在」与「密码错」**——
     // 那是一个账号枚举口子，而自托管实例的账号名往往就是邮箱。
@@ -197,7 +217,11 @@ server.listen({ port: PORT, host: BIND, ipv6Only: false }, () => {
   console.log(`[relay] listening on http://${BIND}:${PORT}`)
   console.log(`[relay]   passkey rpID=${RP_ID} origin=${RP_ORIGIN}`)
   console.log(`[relay]   GET  /api/v1/auth/oauth/providers`)
-  console.log(`[relay]   POST /api/v1/auth/login`)
+  // **这行要显眼**（2026-11-29）：密码登录只该出现在测试环境，
+  // 而「开着它而不知道」是那种能一直活到生产的疏忽。
+  console.log(PASSWORD_LOGIN_ENABLED
+    ? '[relay] ⚠️  密码登录已启用（仅测试用）—— 生产部署不要设 PROBE_ACCOUNT'
+    : '[relay]   POST /api/v1/auth/login（密码登录已禁用）')
   console.log(`[relay]   GET  /health`)
   console.log(`[relay]   WS   /            （hello / enc / ping）`)
 })
