@@ -73,7 +73,8 @@ export function attachTunnelRoutes(httpServer, {
       return
     }
 
-    registry.attach(granted.userHandle, granted.hostId, ws)
+    // **把实例一起登记**：路由层拿到之后直接 forward，不必再查一次。
+    registry.attach(granted.userHandle, granted.hostId, ws, tunnel)
     log('隧道已建立', { hostId: granted.hostId, tunnelId })
 
     ws.on('message', (data) => {

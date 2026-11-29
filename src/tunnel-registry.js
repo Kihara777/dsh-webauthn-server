@@ -41,8 +41,10 @@ export class TunnelRegistry {
    * @param {string} userHandle
    * @param {string} hostId
    * @param {import('ws').WebSocket} socket
+   * @param {object} [tunnel]  HostTunnel 实例 —— 路由层直接用它 forward，
+   *                           **不必再查一次**。
    */
-  attach(userHandle, hostId, socket) {
+  attach(userHandle, hostId, socket, tunnel) {
     if (typeof userHandle !== 'string' || userHandle === '') {
       throw new TypeError('attach: userHandle 不能为空')
     }
@@ -59,7 +61,7 @@ export class TunnelRegistry {
         // 已经死了的连接不该让登记失败。
       }
     }
-    this.entries.set(userHandle, { socket, hostId, connectedAt: Date.now() })
+    this.entries.set(userHandle, { socket, hostId, tunnel, connectedAt: Date.now() })
     this.bySocket.set(socket, userHandle)
   }
 
