@@ -248,6 +248,18 @@ export class PasskeyService {
     return { ok: true, account: `passkey:${stored.userHandle}`, credentialId }
   }
 
+  /**
+   * 这把凭据对应哪台机器。
+   *
+   * **只读**：返回 userHandle（= sha256(hostId)[0..16]），不返回 hostId
+   * —— 中继算不出 hostId，那正是零存储的设计。
+   * 需要 hostId 的地方只能拿它去和在线 host 比对（见 tunnel-router）。
+   */
+  userHandleForCredential(credentialId) {
+    const stored = this.credentials.get(credentialId)
+    return stored?.userHandle
+  }
+
   /** 已注册凭据数 —— 供 UI 判断「要不要显示注册按钮」。 */
   get credentialCount() {
     return this.credentials.size

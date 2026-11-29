@@ -169,6 +169,18 @@ export async function createHarness(options = {}) {
     // **passkey 验证后种 cookie**：userHandle → 哪台 host。
     // 测试里「在线 host」就是已登记的设备，所以直接按 userHandle 反查。
     pageSessions,
+    // **登录之后登记这台机器**：账号 token → userHandle。
+    // 中继侧只交出 userHandle（它算不出 hostId，那是零存储的设计）。
+    deviceRegisterGrant: (accountToken) => {
+      const record = state.accessTokens.get(accountToken)
+      if (record === undefined) return { ok: false, code: 'AUTH_INVALID', status: 401 }
+      if (typeof record.credentialId !== 'string') {
+        return { ok: false, code: 'CREDENTIAL_REQUIRED', status: 403 }
+      }
+      const userHandle = passkey.userHandleForCredential(record.credentialId)
+      if (userHandle === undefined) return { ok: false, code: 'NO_HOST_FOR_CREDENTIAL', status: 404 }
+      return { ok: true, userHandle }
+    },
     sessionForUserHandle: (userHandle) => {
       for (const deviceId of state.devices.keys()) {
         if (hostUserHandle(deviceId) === userHandle) return deviceId
@@ -224,6 +236,14 @@ export async function createHarness(options = {}) {
       nextPasskeyLogin = v === undefined
         ? undefined
         : async () => ({ ok: true, account: `passkey:${v.userHandle}`, credentialId: v.credentialId, userHandle: v.userHandle })
+    },
+    /** 拿一个账号 token（测试用）。 */
+    loginToken: async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
+      })
+      return (await res.json()).token
     },
     /** 页面会话表 —— 断言 cookie 落到了正确的 host。 */
     pageSessions,

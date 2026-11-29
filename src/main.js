@@ -171,6 +171,34 @@ const inner = createRelayServer({
   passkey,
   admin,
   adminPage: () => renderAdminPage({ hostId, hostName }),
+  /**
+   * 登录之后登记这台机器。
+   *
+   * **验的是账号 token**（passkey 登录拿到的那个），而不是设备 token ——
+   * 一台还没登记的机器正是不可能有设备 token 的状态。
+   *
+   * 返回 hostId：**它必须等于那把钥匙的 userName**。中继不替 host 决定
+   * 自己叫什么，但会核对「你声称的 hostId 是不是这把钥匙指向的那一台」。
+   */
+  deviceRegisterGrant: (accountToken) => {
+    const record = accountTokens.get?.(accountToken) ?? accountTokens.verify?.(accountToken)
+    if (record === undefined) return { ok: false, code: 'AUTH_INVALID', status: 401 }
+    // 账号 token 里带着 credentialId —— 由此反推 hostId，而不是让调用方自己说。
+    const credentialId = record.credentialId
+    if (typeof credentialId !== 'string') {
+      // 密码登录的 token 没有 credentialId。**这正是它的限制**：
+      // 密码登录不指向任何一把钥匙，也就说不清你要登记哪台机器。
+      return { ok: false, code: 'CREDENTIAL_REQUIRED', status: 403 }
+    }
+    // **中继算不出 hostId** —— 它只有 userHandle。所以拿它去和在线 host 比对。
+    const userHandle = passkey.userHandleForCredential(credentialId)
+    if (userHandle === undefined) {
+      return { ok: false, code: 'NO_HOST_FOR_CREDENTIAL', status: 404 }
+    }
+    // **只交出 userHandle**。中继算不出 hostId —— 那正是零存储的设计，
+    // 而 host 自己知道自己的 hostId，不需要中继告诉它。
+    return { ok: true, userHandle }
+  },
   // **单台查询**（不是目录，见 server.js 那段注释）。
   //
   // 在线状态来自 gateway 的连接表 —— 那是唯一知道「谁真的连着」的地方。

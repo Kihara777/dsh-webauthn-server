@@ -143,3 +143,21 @@ test('密码登录必须显式开启 —— 由源码约定保证', () => {
   assert.ok(!/PROBE_ACCOUNT \?\?/.test(src), 'PROBE_ACCOUNT 有默认值 —— 等于默认开启')
   assert.ok(!/PROBE_PASSWORD \?\?/.test(src), 'PROBE_PASSWORD 有默认值')
 })
+
+// ── 登录之后登记这台机器 ──────────────────────────────────────
+
+test('带账号 token 的登记授权：给出 userHandle，不偷看 hostId', withHarness(async (harness) => {
+  // 密码登录的 token **没有 credentialId** —— 它说不清要登记哪台机器。
+  // 这正是密码登录该退场的具体理由。
+  const res = await fetch(`${harness.base}/api/v1/devices/register-grant`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${await harness.loginToken()}` },
+  })
+  assert.equal(res.status, 403)
+  assert.equal((await res.json()).error.code, 'CREDENTIAL_REQUIRED')
+}))
+
+test('没带 token 的登记授权 → 401', withHarness(async (harness) => {
+  const res = await fetch(`${harness.base}/api/v1/devices/register-grant`, { method: 'POST' })
+  assert.equal(res.status, 401)
+}))

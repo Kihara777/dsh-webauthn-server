@@ -215,7 +215,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, deviceRegisterGrant, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -263,6 +263,29 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         const result = await register(body, req)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
         return json(res, 200, result.tokens)
+      }
+
+      // ── 登录之后登记这台机器（2026-11-29）────────────────────────
+      //
+      // ## 它解决的是哪一步
+      //
+      //     用户在面板点「连接中继」
+      //         ↓ 跳到中继做 passkey 登录（拿账号 token）
+      //         ↓ **调这里**：用账号 token 换一个登记授权
+      //         ↓ host 再用它去 /devices/register 换设备 token
+      //
+      // 为什么分成两跳而不是一条命令：登记要带 identityKey，而那是 host
+      // 自己的东西，中继不该替它填。所以这里只做「这台机器的持有者是谁」
+      // 的判断，其余由 host 自己提交。
+      //
+      // **它验的是账号 token**，不是设备 token —— 一台还没登记的机器
+      // 正是不可能有设备 token 的状态。
+      if (req.method === 'POST' && path === `${API}/devices/register-grant` && deviceRegisterGrant !== undefined) {
+        const header = req.headers.authorization ?? ''
+        const accountToken = header.startsWith('Bearer ') ? header.slice(7) : ''
+        const result = deviceRegisterGrant(accountToken)
+        if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
+        return json(res, 200, result)
       }
 
       // ── 绑定页 ──────────────────────────────────────────────────
