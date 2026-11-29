@@ -101,10 +101,26 @@ export async function createHarness(options = {}) {
   // WebAuthn：rpID 是**纯域名**，origin 是**完整 origin**（含端口）。
   // 测试里用一个固定的 localhost 端口无关的组合 —— 真正的 origin 校验
   // 要靠 `test/passkey.test.js` 里的假响应来验，那部分不需要浏览器。
-  const passkey = options.passkey === false ? undefined : new PasskeyService({
+  const realPasskey = options.passkey === false ? undefined : new PasskeyService({
     rpID: options.rpID ?? 'localhost',
     origin: options.origin ?? 'http://localhost',
   })
+
+  /**
+   * **可注入一次登录结果的包装**。
+   *
+   * 真实 WebAuthn 签名校验在 dsh-passkey 那边已单独测过；这里要测的是
+   * 「中继在验证通过之后做了什么」（种 cookie、反查 host）。
+   * 所以只替换 finishLogin，其余方法原样转发。
+   */
+  let nextPasskeyLogin
+  const passkey = realPasskey === undefined ? undefined : {
+    beginLogin: (...args) => realPasskey.beginLogin(...args),
+    finishLogin: async (...args) => (nextPasskeyLogin ?? realPasskey.finishLogin.bind(realPasskey))(...args),
+    beginRegistration: (...args) => realPasskey.beginRegistration(...args),
+    finishRegistration: (...args) => realPasskey.finishRegistration(...args),
+    get credentialCount() { return realPasskey.credentialCount },
+  }
 
   // **「哪把钥匙正在被用」的运行态** —— 管理界面与断开都靠它。
   const activeCredentials = new ActiveCredentials()
@@ -134,6 +150,7 @@ export async function createHarness(options = {}) {
   const { TunnelRegistry } = await import('../../src/tunnel-registry.js')
   const { TunnelTokens } = await import('../../src/tunnel-tokens.js')
   const { attachTunnelRoutes } = await import('../../src/tunnel-routes.js')
+  const { userHandleForHostId: hostUserHandle } = await import('../../src/tunnel-router.js')
   const pageSessions = new PageSessions()
   const tunnelRegistry = new TunnelRegistry()
   const tunnelTokens = new TunnelTokens()
@@ -148,6 +165,15 @@ export async function createHarness(options = {}) {
         tunnelRouterRef = createTunnelRouter({ sessions: pageSessions, registry: tunnelRegistry })
       }
       return tunnelRouterRef(req, res)
+    },
+    // **passkey 验证后种 cookie**：userHandle → 哪台 host。
+    // 测试里「在线 host」就是已登记的设备，所以直接按 userHandle 反查。
+    pageSessions,
+    sessionForUserHandle: (userHandle) => {
+      for (const deviceId of state.devices.keys()) {
+        if (hostUserHandle(deviceId) === userHandle) return deviceId
+      }
+      return undefined
     },
     tunnelCreate: (req, res) => {
       const json = (r, status, body) => { r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(body)) }
@@ -193,6 +219,14 @@ export async function createHarness(options = {}) {
   const { port } = server.address()
 
   return {
+    /** 让下一次 passkey 登录直接成功，带指定的 userHandle —— 测「验证之后做什么」。 */
+    setNextPasskeyLogin: (v) => {
+      nextPasskeyLogin = v === undefined
+        ? undefined
+        : async () => ({ ok: true, account: `passkey:${v.userHandle}`, credentialId: v.credentialId, userHandle: v.userHandle })
+    },
+    /** 页面会话表 —— 断言 cookie 落到了正确的 host。 */
+    pageSessions,
     base: `http://127.0.0.1:${port}`,
     ws: `ws://127.0.0.1:${port}/`,
     state,

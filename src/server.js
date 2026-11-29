@@ -215,7 +215,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -351,12 +351,37 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         if (action === 'finish') {
           const result = await passkey.finishLogin({ response: body.credential ?? body })
           if (!result.ok) return json(res, 401, { error: { code: result.code, detail: result.detail } })
+
+          // **这里就是「一次验证同时完成身份与寻址」的落地点**（2026-11-29）。
+          //
+          // 用户刚才在系统对话框里选的是钥匙里哪一条记录 —— 而那条记录的
+          // userHandle 是 `sha256(hostId)[0..16]`。所以：
+          //
+          //     userHandle → 字典查到是哪台 host → 种 cookie
+          //         ↓
+          //     **不需要任何额外的「你要连哪台机器」这一步**
+          let pageSession
+          if (sessionForUserHandle !== undefined && pageSessions !== undefined) {
+            const hostId = sessionForUserHandle(result.userHandle)
+            if (hostId === undefined) {
+              // **验证过了但没有对应的 host**：钥匙里的那条记录指向一台
+              // 不在这台中继上的机器。这该说清楚，而不是让用户反复重试。
+              return json(res, 404, { error: { code: 'NO_HOST_FOR_CREDENTIAL' } })
+            }
+            const created = pageSessions.create({ hostId, credentialId: result.credentialId })
+            pageSession = created
+          }
+
           // **产物与密码登录完全同形** —— 客户端只把它当不透明字符串。
           // 但把 credentialId 一起带下去：它是「这个 token 来自哪把钥匙」的唯一来源。
           const session = await login({
             passkeyAccount: result.account,
             credentialId: result.credentialId,
           })
+          if (pageSession !== undefined) {
+            // **Set-Cookie 与响应体一起给**：客户端拿 token，浏览器拿 cookie。
+            res.setHeader('set-cookie', pageSession.cookie)
+          }
           return json(res, 200, session)
         }
         if (action === 'register/begin') {

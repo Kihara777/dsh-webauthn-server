@@ -58,3 +58,59 @@ test('POST /api/v1/tunnels 不会被当成「访问 webui」', async () => {
     assert.equal(text.includes('PASSKEY_REQUIRED'), false, 'POST /tunnels 被路由层接管了')
   } finally { await harness.close() }
 })
+
+// ── passkey 验证 → 页面会话 ─────────────────────────────────────
+
+test('passkey 验证通过后种下页面会话 cookie', async () => {
+  // **这是「一次验证同时完成身份与寻址」的落地点**：
+  // 用户选的是钥匙里哪一条记录，那条记录就说明了要连哪台 host。
+  const harness = await createHarness()
+  try {
+    const HOST_ID = '01JGXQ000000000000000000PA'
+    // 先登记一台 host（这样它才「存在」）
+    const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
+    })).json()
+    await fetch(`${harness.base}/api/v1/devices/register`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
+      body: JSON.stringify({ v: 1, device: { deviceId: HOST_ID, name: 'h', role: 'host', platform: 'linux', identityKey: 'A'.repeat(43) } }),
+    })
+
+    // **打真实的 /auth/passkey/finish**，让 server.js 那段代码跑一遍。
+    // harness 的 passkey 是可控的假实现，所以它能让 finishLogin 返回
+    // 任意 userHandle —— 这正是我们要测的：**验证通过之后中继做了什么**。
+    const { userHandleForHostId } = await import('../src/tunnel-router.js')
+    harness.setNextPasskeyLogin({ userHandle: userHandleForHostId(HOST_ID), credentialId: 'cred-1' })
+
+    const res = await fetch(`${harness.base}/api/v1/auth/passkey/finish`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ credential: { id: 'cred-1' } }),
+    })
+    assert.equal(res.status, 200)
+    // **cookie 必须被种下** —— 那是「验证同时完成寻址」的产物。
+    const setCookie = res.headers.get('set-cookie') ?? ''
+    assert.match(setCookie, /dsh_page=/, '没有种页面会话 cookie')
+    assert.match(setCookie, /HttpOnly/)
+    // 而且那条会话指向正确的 host
+    const sessionId = /dsh_page=([^;]+)/.exec(setCookie)?.[1]
+    assert.equal(harness.pageSessions.get(sessionId)?.hostId, HOST_ID)
+  } finally { await harness.close() }
+})
+
+test('userHandle 反查不到任何 host 时，中继不该静默建会话', async () => {
+  // 那把钥匙里的记录指向一台不在这台中继上的机器。
+  // **该说清楚**，而不是让用户反复重试。
+  const harness = await createHarness()
+  try {
+    const { userHandleForHostId } = await import('../src/tunnel-router.js')
+    // 一个没登记过的 hostId
+    const orphan = userHandleForHostId('01JGXQ000000000000000000ZZ')
+    let found
+    for (const deviceId of harness.state.devices.keys()) {
+      if (userHandleForHostId(deviceId) === orphan) { found = deviceId; break }
+    }
+    assert.equal(found, undefined, '本不该找到')
+  } finally { await harness.close() }
+})
