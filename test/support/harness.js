@@ -129,9 +129,30 @@ export async function createHarness(options = {}) {
   // **deviceLookup 依赖 gateway**（在线状态的唯一真相），
   // 而 gateway 又需要 server —— 所以用一次间接引用打破先后。
   let gatewayRef
+  let tunnelRouterRef
+  const { PageSessions } = await import('../../src/tunnel-router.js')
+  const { TunnelRegistry } = await import('../../src/tunnel-registry.js')
+  const { TunnelTokens } = await import('../../src/tunnel-tokens.js')
+  const { attachTunnelRoutes } = await import('../../src/tunnel-routes.js')
+  const pageSessions = new PageSessions()
+  const tunnelRegistry = new TunnelRegistry()
+  const tunnelTokens = new TunnelTokens()
   const server = createRelayServer({
     login, register, passkey, admin,
     adminPage: () => renderAdminPage({ hostId, hostName: 'harness' }),
+    // **隧道路由层**：放在 server.js 的兜底位置，只接「中继不认识」的路径。
+    // 测试里有专门一组断言盯着它不会吞掉中继自己的端点。
+    tunnelRouter: async (req, res) => {
+      const { createTunnelRouter } = await import('../../src/tunnel-router.js')
+      if (tunnelRouterRef === undefined) {
+        tunnelRouterRef = createTunnelRouter({ sessions: pageSessions, registry: tunnelRegistry })
+      }
+      return tunnelRouterRef(req, res)
+    },
+    tunnelCreate: (req, res) => {
+      const json = (r, status, body) => { r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(body)) }
+      return tunnelRoutes.handleCreate(req, res, json)
+    },
     deviceLookup: (deviceId) => {
       const device = state.devices.get(deviceId)
       if (device === undefined) return undefined
@@ -157,6 +178,16 @@ export async function createHarness(options = {}) {
   })
   // 回填：deviceLookup 在 server 构造时就注册了，而 gateway 那时还没有。
   gatewayRef = gateway
+
+  // **隧道路由挂在 server 上**（WS upgrade + 申请端点），
+  // 与上面对 createRelayServer 的两个回调是同一组东西。
+  const tunnelRoutes = attachTunnelRoutes(server, {
+    authenticateAccessToken: (t) => state.accessTokens.get(t),
+    registry: tunnelRegistry,
+    tokens: tunnelTokens,
+    publicOrigin: `http://127.0.0.1:${server.address()?.port ?? 0}`,
+    userHandleFor: (hostId) => (state.devices.has(hostId) ? hostId : undefined),
+  })
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address()

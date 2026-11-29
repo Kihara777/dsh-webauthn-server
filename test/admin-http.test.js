@@ -83,6 +83,7 @@ test('绑定端点：returnUrl 不在白名单 → 400', withHarness(async (harn
 
 test('未知的 admin 子路径 → 404，不是静默成功', withHarness(async (harness) => {
   const res = await fetch(`${harness.base}/admin/api/nope`)
+  // **/admin/* 由中继自己处理**（那条 if 在路由层之前），所以仍是 404。
   assert.equal(res.status, 404)
   assert.equal((await res.json()).code, 'NOT_IMPLEMENTED')
 }))
@@ -121,7 +122,12 @@ test('不存在的设备 → 404，不是「存在但离线」', withHarness(asy
 test('没有列表端点 —— 我们的客户端不从列表选 host', withHarness(async (harness) => {
   const res = await fetch(`${harness.base}/api/v1/devices`)
   // 上游有这一条；我们刻意没有：选择已经在 passkey 里做完了。
-  assert.equal(res.status, 404)
+  //
+  // **2026-11-29 起状态码从 404 变成 401**：中继不认识的路径现在会落到
+  // 隧道路由层，而它对无会话请求回 401 PASSKEY_REQUIRED。
+  // 「没有这个端点」这个事实没变 —— 变的是谁先接住了这个请求。
+  assert.equal(res.status, 401)
+  assert.match(await res.text(), /PASSKEY_REQUIRED/)
 }))
 
 test('密码登录必须显式开启 —— 由源码约定保证', () => {

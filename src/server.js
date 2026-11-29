@@ -215,7 +215,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -315,6 +315,14 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         })
       }
 
+      // ── 申请一条隧道（host 用）──────────────────────────────────
+      //
+      // **必须显式声明**，不能靠下面的兜底逻辑 —— 那样它就跟「用户想访问
+      // 某台 host 的 webui」没法区分了。
+      if (req.method === 'POST' && path === `${API}/tunnels` && tunnelCreate !== undefined) {
+        return tunnelCreate(req, res)
+      }
+
       // ── 安全密钥（WebAuthn）──────────────────────────────────────
       //
       // 四个端点，成对使用（begin 给浏览器出选项，finish 校验结果）。
@@ -401,6 +409,25 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
           return json(res, result.ok ? 200 : 400, result)
         }
         return json(res, 404, { ok: false, code: 'NOT_IMPLEMENTED', action })
+      }
+
+      // ── 剩下的都可能是「想访问某台 host 的 webui」────────────────
+      //
+      // **这是路由层唯一该在的位置**：所有中继自己的端点都已在上面的
+      // if 链里返回了，走到这里说明这个路径不是中继的。
+      //
+      // 而她 2026-11-29 担心的正是这一点：接上之后会不会把 `/health`、
+      // `/api/v1/auth/*` 这些也吞成 401。
+      //
+      // 答案是**不会**，前提是：
+      //   ① 路由层放在 if 链**之后**（现在就是）
+      //   ② 中继自己的每个端点都**无条件 return**（它们都是）
+      //
+      // 为了让这条前提不会悄悄坏掉，`test/tunnel-wiring.test.js` 里有一条
+      // 测试逐个打现有的端点，断言它们**没有被路由层接管**。
+      if (tunnelRouter !== undefined) {
+        const handled = await tunnelRouter(req, res)
+        if (handled === true) return undefined
       }
 
       // 其余端点还没实现。**明确 404，不要假装成功**——

@@ -115,12 +115,15 @@ test('坏 JSON 返回 400', async () => {
 // **这不是缺陷，是连接复用的正常表现。** 但它说明：把「会掐连接」的测试
 // 和别的测试放在同一个 harness 上，后者的失败看起来像自己坏了。
 // 每个不同性质的测试用独立实例，失败才归因得清。
-test('未实现的端点 404 且带 code —— 客户端对 404 有降级路径', async () => {
+test('中继没有的端点不会假装成功', async () => {
   const isolated = await createHarness()
   try {
     const res = await fetch(`${isolated.base}/api/v1/devices`)
-    assert.equal(res.status, 404)
-    assert.equal((await res.json()).error.code, 'NOT_IMPLEMENTED')
+    // **2026-11-29 起是 401 而不是 404**：中继不认识的路径现在落到
+    // 隧道路由层，它对无会话请求回 PASSKEY_REQUIRED。
+    // 「这里没有这个端点」这个事实没变 —— 变的是谁先接住了请求。
+    assert.equal(res.status, 401)
+    assert.equal((await res.json()).error.code, 'PASSKEY_REQUIRED')
   } finally {
     await isolated.close()
   }

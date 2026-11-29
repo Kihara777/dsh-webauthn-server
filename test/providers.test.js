@@ -139,9 +139,12 @@ test('登录失败返回 401，不是 200 + 空字段', async () => {
   })
 })
 
-test('未实现的端点返回 404——客户端对 404 有降级路径，对 200 空响应没有', async () => {
+test('中继没有的端点不会假装成功（200 空响应是最糟的）', async () => {
   await withServer(async (base) => {
     const res = await fetch(`${base}/api/v1/devices`)
+    // **这个 harness 没接隧道路由**（只传了 login），所以走到的是 404 兜底。
+    // 接了路由之后同一条路径会变成 401 —— 两种都不是 200，而以这个测试
+    // 关心的事（不假装成功）来看，两者都满足。
     assert.equal(res.status, 404)
     const body = await res.json()
     assert.equal(body.error.code, 'NOT_IMPLEMENTED')
