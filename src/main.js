@@ -16,6 +16,7 @@ import { createRelayServer } from './server.js'
 import { Gateway } from './gateway.js'
 import { PasskeyService } from './passkey.js'
 import { RelaySessions } from './relay-sessions.js'
+import { redisFromEnv } from './redis.js'
 import { AccountTokens, ActiveCredentials } from './account-tokens.js'
 import { HostCredentialStore } from './host-credentials.js'
 import { BindingSessions } from './binding-sessions.js'
@@ -242,13 +243,26 @@ if (STRIP_PREFIX !== '') {
  * **默认值是一种承诺，承诺要给保守的那一边。**
  */
 const persistentRequested = process.env.PERSISTENT_SESSIONS === '1'
+
+// **只在真的要持久化时才去连 Redis。**
+// 不设 PERSISTENT_SESSIONS 的部署不该因为「没配 Redis」而报一堆错 ——
+// 那会让「默认零存储」这条承诺看起来像个配置问题。
+const redisBackend = persistentRequested
+  ? await redisFromEnv({ log: (m, d) => console.log(`[relay] ${m}`, d ?? '') })
+  : undefined
+
 const relaySessions = new RelaySessions({
   persistent: persistentRequested,
-  // 后端还没接（见 TODO）—— 现在 persistent 为真也没有 backend，
-  // 于是 RelaySessions 内部会把 persistent 降成 false。
-  // **这是刻意的**：宁可声明「不支持」，也不要声明了却存不住。
-  backend: undefined,
+  backend: redisBackend,
 })
+
+// **把结论打出来**：三种情形看起来都一样（「自动登录能不能勾」），
+// 而原因完全不同 —— 而不打日志的话，那个问题查不到根。
+console.log(persistentRequested
+  ? (redisBackend === undefined
+    ? '[relay] ⚠️  要求持久化会话，但没有可用的 Redis —— 已降级为内存，自动登录不可用'
+    : '[relay]   会话持久化已启用（Redis）')
+  : '[relay]   会话只放内存 —— 重启后全部退回「登录过期」（默认，零存储）')
 
 const gateway = new Gateway({
   httpServer: server,
