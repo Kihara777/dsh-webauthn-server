@@ -15,6 +15,7 @@
 import { createRelayServer } from './server.js'
 import { Gateway } from './gateway.js'
 import { PasskeyService } from './passkey.js'
+import { RelaySessions } from './relay-sessions.js'
 import { AccountTokens, ActiveCredentials } from './account-tokens.js'
 import { HostCredentialStore } from './host-credentials.js'
 import { BindingSessions } from './binding-sessions.js'
@@ -232,12 +233,31 @@ if (STRIP_PREFIX !== '') {
 
 // 网关挂在同一个 HTTP server 上 —— 客户端连的是 `ws://host:port/`，
 // 与 REST 端点同源同端口。**分成两个端口会让客户端连不上**（它只认一个 baseUrl）。
+/**
+ * 会话持久化 —— **默认关**（2026-11-30 她定的）。
+ *
+ *     PERSISTENT_SESSIONS=1  → 声明能力，host 才能勾「自动登录」
+ *     不设                   → 只放内存，重启即「登录过期」
+ *
+ * **默认值是一种承诺，承诺要给保守的那一边。**
+ */
+const persistentRequested = process.env.PERSISTENT_SESSIONS === '1'
+const relaySessions = new RelaySessions({
+  persistent: persistentRequested,
+  // 后端还没接（见 TODO）—— 现在 persistent 为真也没有 backend，
+  // 于是 RelaySessions 内部会把 persistent 降成 false。
+  // **这是刻意的**：宁可声明「不支持」，也不要声明了却存不住。
+  backend: undefined,
+})
+
 const gateway = new Gateway({
   httpServer: server,
   // accessToken → 设备记录。**这就是登录与网关之间的那条缝**：
   // REST 侧登录 + 登记产出的 token，WS 侧 hello 时拿回来查。
   authenticateAccessToken: (token) => accessTokens.get(token),
   activeCredentials,
+  // **能力表由部署配置决定**，不是写死的常量 —— 声明了就必须做得到。
+  serverCapabilities: relaySessions.capabilities(),
   log: (message, detail) => console.log(`[gateway] ${message}`, detail ?? ''),
 })
 

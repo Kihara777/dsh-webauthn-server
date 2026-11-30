@@ -98,8 +98,10 @@ export class Gateway {
    * @param {(msg: string, detail?: object) => void} [options.log]
    * @param {string} [options.path]
    */
-  constructor({ httpServer, authenticateAccessToken, activeCredentials, isCredentialUsable, log = () => {}, path = '/', helloTimeoutMs } = {}) {
+  constructor({ httpServer, authenticateAccessToken, activeCredentials, isCredentialUsable, serverCapabilities = [], log = () => {}, path = '/', helloTimeoutMs } = {}) {
     this.authenticateAccessToken = authenticateAccessToken
+    /** 中继自己的能力 —— **由部署配置决定**，不是写死的常量。 */
+    this.serverCapabilities = serverCapabilities
     /**
      * 「哪把钥匙正在被用」的运行态。**可选** —— 不传时连接照常工作，
      * 只是管理界面看不到「正在使用」（测试里也用它验证「不传不炸」）。
@@ -281,6 +283,12 @@ export class Gateway {
       heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
       maxControlFrameBytes: MAX_CONTROL_FRAME_BYTES,
       maxRelayFrameBytes: MAX_RELAY_FRAME_BYTES,
+      // **中继自己的能力也走能力协商**（2026-11-30）。
+      //
+      // 客户端据此决定「自动登录」这个复选框能不能勾 ——
+      // 而它**取决于部署配置**（有没有开持久化），不是代码里的常量。
+      // 所以能力表由构造方注入，而不是这里写死。
+      ...(this.serverCapabilities.length === 0 ? {} : { capabilities: this.serverCapabilities }),
     })))
     this.log('device joined', { deviceId: device.deviceId, role: device.role })
     return record

@@ -201,6 +201,8 @@ export async function createHarness(options = {}) {
   const gateway = new Gateway({
     httpServer: server,
     activeCredentials,
+    // **能力表由测试显式给** —— 默认空（与生产的默认一致：持久化关）。
+    serverCapabilities: options.serverCapabilities ?? [],
     // **待激活的凭据不能连** —— 这道闸放在网关侧，因为它问的是
     // 「这个 credentialId 现在能用吗」，而凭据库在 host 那边。
     isCredentialUsable: (id) => credentials.isUsable(id),

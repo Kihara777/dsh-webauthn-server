@@ -56,6 +56,9 @@ export async function join(harness, deviceId, role, { capabilities = [] } = {}) 
   if (ack?.type !== 'hello.ack') {
     throw new Error(`${deviceId}: 期望 hello.ack，收到 ${ack?.type ?? '超时'}`)
   }
+  // **把 ack 挂到 socket 上**：有些测试要断言它的内容（比如能力声明），
+  // 而它在 join 里就被消费掉了。挂一份副本，不改变 join 的签名。
+  ws.helloAck = ack
   return ws
 }
 
@@ -151,3 +154,6 @@ export async function establishedLink(harness, hostId, clientId, { transports = 
 }
 
 export const closeAll = (...sockets) => { for (const ws of sockets) ws.close() }
+
+/** join 时收到的 hello.ack 副本 —— 断言能力声明等字段用。 */
+export const ackOf = (ws) => ws.helloAck

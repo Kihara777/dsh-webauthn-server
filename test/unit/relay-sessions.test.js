@@ -107,3 +107,35 @@ test('空 token 不炸', async () => {
   assert.equal(await sessions.get(''), undefined)
   assert.equal(await sessions.get(undefined), undefined)
 })
+
+test('Gateway 的 hello.ack 带上中继自己的能力', async () => {
+  // **能力表由部署配置决定**，而客户端据此把「自动登录」置灰或放开。
+  // 没声明却让用户勾，用户勾完发现存不住 —— 那是界面对用户说谎。
+  const { createHarness } = await import('../support/harness.js')
+  const harness = await createHarness({ serverCapabilities: [PERSISTENT_SESSIONS_CAPABILITY] })
+  try {
+    const { join } = await import('../support/ws.js')
+    const { ackOf } = await import('../support/ws.js')
+    const ws = await join(harness, '01JGXQ00000000000000000CAP1', 'host')
+    const ack = ackOf(ws)
+    assert.ok(ack.payload.capabilities?.includes(PERSISTENT_SESSIONS_CAPABILITY),
+      'hello.ack 没带能力 —— 客户端无法知道该不该放开自动登录')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('没开持久化时 hello.ack 不声明那条能力', async () => {
+  const { createHarness } = await import('../support/harness.js')
+  const harness = await createHarness()
+  try {
+    const { join, ackOf } = await import('../support/ws.js')
+    const ws = await join(harness, '01JGXQ00000000000000000CAP2', 'host')
+    const ack = ackOf(ws)
+    // **没声明是对的** —— 客户端据此把复选框置灰。
+    // 注意是 undefined 而不是 false：中继根本不带 capabilities 这个字段。
+    assert.equal(ack.payload.capabilities?.includes(PERSISTENT_SESSIONS_CAPABILITY) ?? false, false)
+  } finally {
+    await harness.close()
+  }
+})
