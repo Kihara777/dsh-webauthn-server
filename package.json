@@ -1,5 +1,5 @@
 {
-  "name": "dsh-passkey-remote",
+  "name": "dsh-webauthn-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",

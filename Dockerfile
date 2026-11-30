@@ -1,4 +1,4 @@
-# dsh-passkey-remote —— 自托管的 passkey 绑定中继。
+# dsh-webauthn-server —— 自托管的 passkey 绑定中继。
 #
 # ## 协议包在构建时取
 #
