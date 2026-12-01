@@ -107,6 +107,13 @@ function token(length = 32) {
   return out.slice(0, length)
 }
 
+/**
+ * 登记一台设备。
+ *
+ * ⚠️ 它引用 `relaySessions`，而那个 const 在本文件**后面**才初始化
+ * （要等 Redis 连接）。**只要 register 在服务器起来之后才被调用就没问题** ——
+ * 而它只在收到 HTTP 请求时调用。挪代码时留意这条。
+ */
 async function register(body) {
   const device = body?.device
   if (!device || typeof device.deviceId !== 'string') {
@@ -135,7 +142,23 @@ async function register(body) {
     identityKey: device.identityKey,
     ...(credentialId === undefined ? {} : { credentialId }),
   })
-  return { ok: true, tokens }
+
+  // ## 会话持久化：**勾了才写**（2026-12-01）
+  //
+  // `remember` 是用户在 host 面板上那个「自动登录」复选框。
+  // 而它能不能勾，取决于这台中继支不支持（见 /api/webauthn/info）——
+  // **两条都满足才写**，缺一条都不写。
+  //
+  // 不勾时那个 token **只活在内存里**：重启即失效，而用户看到的
+  // 就是「登录过期」需要重新启用。那正是零存储的含义。
+  const issued = await relaySessions.issue({
+    token: tokens.accessToken,
+    deviceId: device.deviceId,
+    identityKey: device.identityKey,
+    remember: body?.remember === true,
+  })
+
+  return { ok: true, tokens, sessionPersisted: issued.persisted }
 }
 
 const passkey = new PasskeyService({ rpID: RP_ID, origin: RP_ORIGIN })

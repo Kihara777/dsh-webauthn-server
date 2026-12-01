@@ -58,7 +58,7 @@ test('认证发现必须 no-store —— 缓存住会让过期的 provider 表�
   assert.equal(res.headers.get('cache-control'), 'no-store')
 })
 
-test('设备登记返回四字段 token 对（schema 是 .strict()）', async () => {
+test('设备登记返回 token 对 + 存储结论', async () => {
   const l = await login({ email: 'probe@local.test', password: 'probe-only-local-2026' })
   const { token } = await l.json()
   const res = await fetch(`${harness.base}/api/webauthn/devices`, {
@@ -71,10 +71,20 @@ test('设备登记返回四字段 token 对（schema 是 .strict()）', async ()
   })
   assert.equal(res.status, 200)
   const body = await res.json()
-  // **多一个字段就会让客户端的 .strict() 校验失败** —— 所以精确比对键集。
-  assert.deepEqual(Object.keys(body).sort(), [
-    'accessToken', 'accessTokenExpiresAt', 'refreshToken', 'refreshTokenExpiresAt',
-  ])
+  // ## 键集从「精确四字段」变成「至少这四个」
+  //
+  // 原来这条注释写的是「多一个字段就会让客户端的 .strict() 校验失败」。
+  // 而 2026-12-01 她定了不再兼容 dsh-go —— 那条 .strict() 不再是我们的约束。
+  //
+  // 而我们**确实需要一个额外字段**：用户勾了「自动登录」而中继存不住时，
+  // host 必须知道，否则它会以为勾上了，重启后一切照旧丢失。
+  //
+  // **四个 token 字段仍然必须一个不少** —— 断言改成「包含」而不是「等于」。
+  for (const key of ['accessToken', 'accessTokenExpiresAt', 'refreshToken', 'refreshTokenExpiresAt']) {
+    assert.ok(key in body, `少了 ${key}`)
+  }
+  // 存储结论：测试 harness 没开持久化，所以是 false。
+  assert.equal(body.sessionPersisted, false)
   assert.ok(body.accessTokenExpiresAt > Date.now())
   assert.ok(body.refreshTokenExpiresAt > body.accessTokenExpiresAt, 'refresh 必须比 access 活得久')
 })

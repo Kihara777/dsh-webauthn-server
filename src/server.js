@@ -262,7 +262,13 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         const body = await readBody(req)
         const result = await register(body, req)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
-        return json(res, 200, result.tokens)
+        // **把「到底存下来没有」一并告诉调用方**。
+        // 用户勾了自动登录而中继存不住（没开持久化）时，host 要能知道 ——
+        // 否则它会以为勾上了，而重启后一切照旧丢失。
+        return json(res, 200, {
+          ...result.tokens,
+          ...(result.sessionPersisted === undefined ? {} : { sessionPersisted: result.sessionPersisted }),
+        })
       }
 
       // ── 登录之后登记这台机器（2026-11-29）────────────────────────

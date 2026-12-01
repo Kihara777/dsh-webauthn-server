@@ -139,3 +139,47 @@ test('没开持久化时 hello.ack 不声明那条能力', async () => {
     await harness.close()
   }
 })
+
+test('**登记时勾了自动登录才写持久层**（端到端）', async () => {
+  // 这一条把「用户勾的复选框」与「写不写 Redis」连起来 ——
+  // 中间隔着一个 HTTP 端点、一个闭包、和一次 await。
+  const { createHarness } = await import('../support/harness.js')
+  const harness = await createHarness({ serverCapabilities: [PERSISTENT_SESSIONS_CAPABILITY] })
+  try {
+    const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
+    })).json()
+
+    // ① 不勾
+    const noRemember = await (await fetch(`${harness.base}/api/webauthn/devices`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
+      body: JSON.stringify({ v: 1, device: { deviceId: '01JGXQ00000000000000000RM01', name: 'h', role: 'host', platform: 'linux', identityKey: 'K'.repeat(43) } }),
+    })).json()
+    assert.equal(noRemember.sessionPersisted, false)
+
+    // ② 勾了
+    const withRemember = await (await fetch(`${harness.base}/api/webauthn/devices`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
+      body: JSON.stringify({ v: 1, remember: true, device: { deviceId: '01JGXQ00000000000000000RM02', name: 'h', role: 'host', platform: 'linux', identityKey: 'K'.repeat(43) } }),
+    })).json()
+    assert.equal(withRemember.sessionPersisted, true)
+  } finally { await harness.close() }
+})
+
+test('设施没开时，勾了也不写', async () => {
+  const { createHarness } = await import('../support/harness.js')
+  // **不声明能力** = 没接 Redis
+  const harness = await createHarness()
+  try {
+    const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
+    })).json()
+    const result = await (await fetch(`${harness.base}/api/webauthn/devices`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
+      body: JSON.stringify({ v: 1, remember: true, device: { deviceId: '01JGXQ00000000000000000RM03', name: 'h', role: 'host', platform: 'linux', identityKey: 'K'.repeat(43) } }),
+    })).json()
+    assert.equal(result.sessionPersisted, false, '设施没开却写了')
+  } finally { await harness.close() }
+})

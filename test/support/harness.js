@@ -72,6 +72,19 @@ export async function createHarness(options = {}) {
     return { ok: true, account, token: t, expiresAt, displayName: account }
   }
 
+  // **会话持久化**：与 main.js 同形状，好让测试验到真实的接线。
+  const { RelaySessions } = await import('../../src/relay-sessions.js')
+  const harnessSessions = new RelaySessions({
+    persistent: (options.serverCapabilities ?? []).length > 0,
+    // 假后端：只要写了就记下来
+    backend: (options.serverCapabilities ?? []).length > 0 ? {
+      writes: [],
+      async set(k, v) { this.writes.push(k) },
+      async get() { return undefined },
+      async del() {},
+    } : undefined,
+  })
+
   const register = async (body) => {
     const device = body?.device
     if (!device || typeof device.deviceId !== 'string') {
@@ -95,7 +108,14 @@ export async function createHarness(options = {}) {
       identityKey: device.identityKey,
       ...(credentialId === undefined ? {} : { credentialId }),
     })
-    return { ok: true, tokens }
+    // **会话持久化：与 main.js 同形状** —— 好让测试验到真实的接线。
+    const issued = await harnessSessions.issue({
+      token: tokens.accessToken,
+      deviceId: device.deviceId,
+      identityKey: device.identityKey,
+      remember: body?.remember === true,
+    })
+    return { ok: true, tokens, sessionPersisted: issued.persisted }
   }
 
   // WebAuthn：rpID 是**纯域名**，origin 是**完整 origin**（含端口）。
