@@ -4,11 +4,11 @@ import { createControlFrame, encodeRelayDataFrame, decodeRelayDataFrame } from '
 const IDENTITY_KEY = Buffer.alloc(32, 7).toString('base64url')
 const h = await createHarness()
 const deviceId = '01JGXQ000000000000000000A1'
-const login = await (await fetch(`${h.base}/api/v1/auth/login`, {
+const login = await (await fetch(`${h.base}/api/webauthn/login/session`, {
   method:'POST', headers:{'content-type':'application/json'},
   body: JSON.stringify({email:'probe@local.test',password:'probe-only-local-2026'})})).json()
 console.log('  login ok:', !!login.token)
-const reg = await (await fetch(`${h.base}/api/v1/devices/register`, {
+const reg = await (await fetch(`${h.base}/api/webauthn/devices`, {
   method:'POST', headers:{'content-type':'application/json',authorization:`Bearer ${login.token}`},
   body: JSON.stringify({ v:1, device:{deviceId,name:'a',role:'host',platform:'linux',identityKey:IDENTITY_KEY}, credentialId:'cred-1' })})).json()
 console.log('  reg ok:', !!reg.accessToken)

@@ -47,7 +47,7 @@ function makeApi(overrides = {}) {
     sessions,
     credentials,
     hostId: HOST_ID,
-    bindBaseUrl: 'https://dsh.g41.moe/passkey/bind',
+    bindBaseUrl: 'https://dsh.g41.moe/api/webauthn/bind/page',
     passkey: overrides.passkey ?? fakePasskey(),
     returnUrlAllowlist: ['harukax.lan'],
     ...overrides,
@@ -139,7 +139,7 @@ test('redirectUrl 带上了 pendingId 与 returnUrl', () => {
   const { api } = makeApi()
   const { redirectUrl, pendingId } = api.begin({ returnUrl: 'http://localhost:8625/admin' })
   const url = new URL(redirectUrl)
-  assert.equal(url.origin + url.pathname, 'https://dsh.g41.moe/passkey/bind')
+  assert.equal(url.origin + url.pathname, 'https://dsh.g41.moe/api/webauthn/bind/page')
   assert.equal(url.searchParams.get('p'), pendingId)
   assert.equal(url.searchParams.get('r'), 'http://localhost:8625/admin')
 })

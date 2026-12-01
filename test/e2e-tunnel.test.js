@@ -84,7 +84,7 @@ test('申请 → 拨号 → 带 cookie 的请求被转发到 host 那边', async
   const { base, sessions } = relayCtx
 
   // ① host 用长期 token 申请一条隧道
-  const created = await (await fetch(`${base}/api/v1/tunnels`, {
+  const created = await (await fetch(`${base}/api/webauthn/tunnels`, {
     method: 'POST', headers: { authorization: `Bearer ${HOST_TOKEN}` },
   })).json()
   assert.ok(created.token, '没拿到凭证')

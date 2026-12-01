@@ -3,8 +3,8 @@
  *
  * ## 两步为什么分开
  *
- *     POST /api/v1/tunnels/:id/connect-token   ← 用一个**长期**设备 token 换一张**一次性**凭证
- *     WS   /api/v1/tunnels/:id/connect         ← 用那张凭证拨号
+ *     POST /api/webauthn/tunnels/:id/connect-token   ← 用一个**长期**设备 token 换一张**一次性**凭证
+ *     WS   /api/webauthn/tunnels/:id/connect         ← 用那张凭证拨号
  *
  * 分开的理由是「拨号这一步不该带长期凭证」：WS 连接会被重连、会被日志记录，
  * 而拿到它的一方不该因此长期持有那个机器在网络上的身份。
@@ -40,7 +40,7 @@ export function attachTunnelRoutes(httpServer, {
 
   httpServer.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
-    const match = /^\/api\/v1\/tunnels\/([^/]+)\/connect$/.exec(url.pathname)
+    const match = /^\/api\/webauthn\/tunnels\/([^/]+)\/connect$/.exec(url.pathname)
     if (match === null) return // 不是我们的路径：让别的 handler 处理
     wss.handleUpgrade(req, socket, head, (ws) => {
       onDial(ws, match[1], req)
@@ -101,7 +101,7 @@ export function attachTunnelRoutes(httpServer, {
   }
 
   /**
-   * `POST /api/v1/tunnels` —— host 申请一条隧道。
+   * `POST /api/webauthn/tunnels` —— host 申请一条隧道。
    *
    * 返回与上游 `CreateTunnelResponse` 同形状的四个字段，
    * 但 `url` 是固定值（我们没有子域名）。
@@ -129,7 +129,7 @@ export function attachTunnelRoutes(httpServer, {
       id: tunnelId,
       // **固定值**：没有子域名，浏览器永远访问同一个地址。
       url: publicOrigin,
-      connectUrl: `${publicOrigin.replace(/^http/, 'ws')}/api/v1/tunnels/${tunnelId}/connect`,
+      connectUrl: `${publicOrigin.replace(/^http/, 'ws')}/api/webauthn/tunnels/${tunnelId}/connect`,
       token,
     })
   }

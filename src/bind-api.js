@@ -54,7 +54,7 @@ export class BindApi {
    * @param {import('./passkey.js').PasskeyService} options.passkey
    * @param {import('./host-credentials.js').HostCredentialStore} options.credentials
    * @param {string} options.hostId    本机的 deviceId
-   * @param {string} options.bindBaseUrl  server 上的绑定页地址（如 https://dsh.g41.moe/passkey/bind）
+   * @param {string} options.bindBaseUrl  server 上的绑定页地址（如 <中继>/api/webauthn/bind/page）
    * @param {string[]} [options.returnUrlAllowlist]  额外的允许回调主机名
    * @param {() => Date} [options.now]
    */

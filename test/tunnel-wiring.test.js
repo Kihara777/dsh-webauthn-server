@@ -17,8 +17,8 @@ import { createHarness } from './support/harness.js'
 const RELAY_OWN_ENDPOINTS = [
   { method: 'GET', path: '/health', expect: 200 },
   { method: 'GET', path: '/healthz', expect: 200 },
-  { method: 'GET', path: '/api/v1/auth/oauth/providers', expect: 200 },
-  { method: 'GET', path: '/passkey/bind', expect: 200 },
+  { method: 'GET', path: '/api/webauthn/providers', expect: 200 },
+  { method: 'GET', path: '/api/webauthn/bind/page', expect: 200 },
   { method: 'GET', path: '/admin', expect: 200 },
 ]
 
@@ -48,10 +48,10 @@ test('中继不认识的路径才交给隧道路由（无会话 → 401）', asy
   } finally { await harness.close() }
 })
 
-test('POST /api/v1/tunnels 不会被当成「访问 webui」', async () => {
+test('POST /api/webauthn/tunnels 不会被当成「访问 webui」', async () => {
   const harness = await createHarness()
   try {
-    const res = await fetch(`${harness.base}/api/v1/tunnels`, { method: 'POST' })
+    const res = await fetch(`${harness.base}/api/webauthn/tunnels`, { method: 'POST' })
     const text = await res.text()
     // **没带 token 应当是 401 AUTH_INVALID**（隧道申请的鉴权），
     // 而不是路由层的 PASSKEY_REQUIRED。
@@ -68,11 +68,11 @@ test('passkey 验证通过后种下页面会话 cookie', async () => {
   try {
     const HOST_ID = '01JGXQ000000000000000000PA'
     // 先登记一台 host（这样它才「存在」）
-    const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+    const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
     })).json()
-    await fetch(`${harness.base}/api/v1/devices/register`, {
+    await fetch(`${harness.base}/api/webauthn/devices`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
       body: JSON.stringify({ v: 1, device: { deviceId: HOST_ID, name: 'h', role: 'host', platform: 'linux', identityKey: 'A'.repeat(43) } }),
     })
@@ -83,7 +83,7 @@ test('passkey 验证通过后种下页面会话 cookie', async () => {
     const { userHandleForHostId } = await import('../src/tunnel-router.js')
     harness.setNextPasskeyLogin({ userHandle: userHandleForHostId(HOST_ID), credentialId: 'cred-1' })
 
-    const res = await fetch(`${harness.base}/api/v1/auth/passkey/finish`, {
+    const res = await fetch(`${harness.base}/api/webauthn/login/finish`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ credential: { id: 'cred-1' } }),

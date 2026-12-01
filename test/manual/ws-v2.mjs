@@ -6,13 +6,13 @@ import WebSocket from 'ws'
 import { createControlFrame, encodeRelayDataFrame, decodeRelayDataFrame } from '@dsh-remote/protocol'
 
 const BASE = 'http://127.0.0.1:8899'
-const login = await (await fetch(`${BASE}/api/v1/auth/login`, {
+const login = await (await fetch(`${BASE}/api/webauthn/login/session`, {
   method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
 })).json()
 const accountToken = login.token
 const deviceId = '01JGXQ000000000000000000AA'
-const reg = await (await fetch(`${BASE}/api/v1/devices/register`, {
+const reg = await (await fetch(`${BASE}/api/webauthn/devices`, {
   method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${accountToken}` },
   body: JSON.stringify({ v: 1, device: { deviceId, name: 'probe', role: 'host', platform: 'linux', identityKey: 'pk' } }),
 })).json()

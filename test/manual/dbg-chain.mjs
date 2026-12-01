@@ -2,10 +2,10 @@ import { createHarness } from '../support/harness.js'
 import WebSocket from 'ws'
 import { createControlFrame, encodeRelayDataFrame, decodeRelayDataFrame } from '@dsh-remote/protocol'
 const h = await createHarness()
-const login = await (await fetch(`${h.base}/api/v1/auth/login`, {
+const login = await (await fetch(`${h.base}/api/webauthn/login/session`, {
   method:'POST', headers:{'content-type':'application/json'},
   body: JSON.stringify({email:'probe@local.test',password:'probe-only-local-2026'})})).json()
-const reg = await (await fetch(`${h.base}/api/v1/devices/register`, {
+const reg = await (await fetch(`${h.base}/api/webauthn/devices`, {
   method:'POST', headers:{'content-type':'application/json',authorization:`Bearer ${login.token}`},
   body: JSON.stringify({ v:1, device:{deviceId:'01JGXQ000000000000000000A1',name:'a',role:'host',platform:'linux',identityKey:'B'.repeat(43)}, credentialId:'cred-1' })})).json()
 console.log('  accessToken:', String(reg.accessToken).slice(0,8))

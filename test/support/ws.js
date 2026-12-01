@@ -16,14 +16,14 @@ export const IDENTITY_KEY = Buffer.alloc(32, 7).toString('base64url')
 
 /** 登录 → 登记 → 连 WS → hello → 等 hello.ack。 */
 export async function join(harness, deviceId, role, { capabilities = [] } = {}) {
-  const loginRes = await fetch(`${harness.base}/api/v1/auth/login`, {
+  const loginRes = await fetch(`${harness.base}/api/webauthn/login/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
   })
   const login = await loginRes.json()
 
-  const regRes = await fetch(`${harness.base}/api/v1/devices/register`, {
+  const regRes = await fetch(`${harness.base}/api/webauthn/devices`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
     body: JSON.stringify({

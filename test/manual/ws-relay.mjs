@@ -9,11 +9,11 @@ import { createControlFrame, encodeRelayDataFrame, decodeRelayDataFrame } from '
 const BASE = 'http://127.0.0.1:8899'
 
 async function join(deviceId, role) {
-  const login = await (await fetch(`${BASE}/api/v1/auth/login`, {
+  const login = await (await fetch(`${BASE}/api/webauthn/login/session`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
   })).json()
-  const reg = await (await fetch(`${BASE}/api/v1/devices/register`, {
+  const reg = await (await fetch(`${BASE}/api/webauthn/devices`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
     body: JSON.stringify({ v: 1, device: { deviceId, name: deviceId, role, platform: 'linux', identityKey: Buffer.alloc(32, 7).toString('base64url') } }),
   })).json()

@@ -171,7 +171,7 @@ const PROVIDERS = {
       // 安全密钥（WebAuthn）。id 只用 `[a-zA-Z0-9_-]`，符合客户端正则。
       id: 'passkey',
       displayName: '安全密钥',
-      startUrl: `${API}/auth/passkey/start`,
+      startUrl: '/api/webauthn/login/page',
     },
   ],
   capabilities: {
@@ -222,7 +222,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
     try {
       // ── 认证发现 ────────────────────────────────────────────────
       // 客户端**先问这个**再决定渲染哪些登录按钮，所以它必须是第一个能用的端点。
-      if (req.method === 'GET' && path === `${API}/auth/oauth/providers`) {
+      if (req.method === 'GET' && path === '/api/webauthn/providers') {
         return json(res, 200, PROVIDERS)
       }
 
@@ -237,7 +237,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //   packages/plugin/src/server-api.ts:19   account: string
       // `account` 在客户端眼里是不透明字符串，**所以它由我们的认证后端决定**，
       // 不是「邮箱」。passkey 的 userHandle、OAuth 的 sub 都可以当它。
-      if (req.method === 'POST' && path === `${API}/auth/login`) {
+      if (req.method === 'POST' && path === '/api/webauthn/login/session') {
         const body = await readBody(req)
         const result = await login(body)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
@@ -258,7 +258,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       // 返回形状来自 deviceTokenPairSchema（`.strict()`，多一个字段都不行）：
       //     { accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt }
       //     token 是 16..MAX 的 UTF-8 串；时间戳是正的 int
-      if (req.method === 'POST' && path === `${API}/devices/register`) {
+      if (req.method === 'POST' && path === '/api/webauthn/devices') {
         const body = await readBody(req)
         const result = await register(body, req)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
@@ -280,7 +280,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //
       // **它验的是账号 token**，不是设备 token —— 一台还没登记的机器
       // 正是不可能有设备 token 的状态。
-      if (req.method === 'POST' && path === `${API}/devices/register-grant` && deviceRegisterGrant !== undefined) {
+      if (req.method === 'POST' && path === '/api/webauthn/devices/grant' && deviceRegisterGrant !== undefined) {
         const header = req.headers.authorization ?? ''
         const accountToken = header.startsWith('Bearer ') ? header.slice(7) : ''
         const result = deviceRegisterGrant(accountToken)
@@ -295,7 +295,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //
       // 换句话说：**中继连「绑定成功没有」都不知道。**
       // 它只提供这份 JS，而数据全程走浏览器与 host 之间的 fragment。
-      if (req.method === 'GET' && (path === '/passkey/bind' || path === '/passkey/bind/')) {
+      if (req.method === 'GET' && path === '/api/webauthn/bind/page') {
         const html = await readFile(new URL('../public/bind.html', import.meta.url), 'utf8')
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
@@ -318,7 +318,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //
       // 返回里必须有 `identityKey` —— client 靠它发起 Noise 握手，
       // 而控制帧里没有这个字段（协议里就没有）。
-      const deviceMatch = /^\/api\/v1\/devices\/([^/]+)$/.exec(path)
+      const deviceMatch = /^\/api\/webauthn\/devices\/([^/]+)$/.exec(path)
       if (req.method === 'GET' && deviceMatch !== null && deviceLookup !== undefined) {
         const deviceId = decodeURIComponent(deviceMatch[1])
         const found = deviceLookup(deviceId)
@@ -342,7 +342,7 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //
       // **必须显式声明**，不能靠下面的兜底逻辑 —— 那样它就跟「用户想访问
       // 某台 host 的 webui」没法区分了。
-      if (req.method === 'POST' && path === `${API}/tunnels` && tunnelCreate !== undefined) {
+      if (req.method === 'POST' && path === '/api/webauthn/tunnels' && tunnelCreate !== undefined) {
         return tunnelCreate(req, res)
       }
 
@@ -351,8 +351,8 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       // 四个端点，成对使用（begin 给浏览器出选项，finish 校验结果）。
       // 路径都在 `/api/v1/auth/` 之下 —— 客户端对 provider 的 `startUrl`
       // 有正则约束 `/^\/api\/v1\/auth\/[^\s\\#]*$/`。
-      if (passkey !== undefined && path.startsWith(`${API}/auth/passkey/`)) {
-        const action = path.slice(`${API}/auth/passkey/`.length)
+      if (passkey !== undefined && path.startsWith('/api/webauthn/login/')) {
+        const action = path.slice('/api/webauthn/login/'.length)
         const body = req.method === 'POST' ? await readBody(req) : {}
 
         // 只允许 POST（除了 start 那个浏览器跳转入口）。

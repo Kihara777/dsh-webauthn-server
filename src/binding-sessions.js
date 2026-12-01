@@ -6,7 +6,7 @@
  * 绑定的动作发生在**两个不同的源**上：
  *
  *     host 管理页   http://localhost:8625/admin      ← 发起
- *     server 绑定页 https://dsh.g41.moe/passkey/bind ← 执行
+ *     server 绑定页 <中继>/api/webauthn/bind/page ← 执行
  *
  * 中间隔着一次 302 跳转，而跳转的参数是**用户可改的**。
  * 所以「这次结果属于我发起的那次请求」必须由**一个我们发的、猜不出来的、

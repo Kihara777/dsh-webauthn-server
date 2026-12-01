@@ -59,7 +59,7 @@ const BIND = process.env.BIND ?? '127.0.0.1'
  * 所以它保留，但受两个条件约束：
  *
  *     ① **必须显式开启**：`PROBE_ACCOUNT` 与 `PROBE_PASSWORD` 都要设。
- *        生产部署不设，于是 `/api/v1/auth/login` 对任何输入都返回 401。
+ *        生产部署不设，于是 `/api/webauthn/login/session` 对任何输入都返回 401。
  *     ② 启动时打一行显眼的日志 —— 免得有人在生产里开着它而不知道。
  *
  * **将来移除时**：删掉这段、删掉 `login()` 里的密码分支、
@@ -144,7 +144,7 @@ const passkey = new PasskeyService({ rpID: RP_ID, origin: RP_ORIGIN })
  * 反代把 `/passkey/*` 转到本服务（lighttpd 不会自动剥前缀）。
  *
  * 所以这里包一层：**在进 `createRelayServer` 之前把前缀去掉**，
- * 服务本身仍然只认 `/api/v1/...`，与直连时行为一致 ——
+ * 服务本身仍然只认 `/api/webauthn/...`，与直连时行为一致 ——
  * **一处代码，两种入口**，不会出现「经反代能用、直连不能」这种漂移。
  *
  * 要不要做取决于 `STRIP_PREFIX`（默认 `/passkey`）。
@@ -217,9 +217,9 @@ const inner = createRelayServer({
 })
 
 // **前缀剥离**：反代把 `/passkey/*` 原样转过来（lighttpd 不剥），
-// 而 `createRelayServer` 只认 `/api/v1/...`。这里在事件层改写 `req.url`，
-// 于是**同一份代码、两种入口**：直连 `:8899/api/v1/...` 与
-// 经反代 `:8625/passkey/api/v1/...` 走的是同一条路径。
+// 而 `createRelayServer` 只认 `/api/webauthn/...`。这里在事件层改写 `req.url`，
+// 于是**同一份代码、两种入口**：直连 `:8899/api/webauthn/...` 与
+// 经反代 `:8625/passkey/api/webauthn/...` 走的是同一条路径。
 //
 // 用 `prependListener` 而不是 `on`：`createServer` 的回调是在构造时注册的，
 // 普通 `on` 会排在它**后面**，改写就不生效 —— 那是最容易写错的地方。
@@ -278,7 +278,7 @@ const gateway = new Gateway({
 server.listen({ port: PORT, host: BIND, ipv6Only: false }, () => {
   console.log(`[relay] listening on http://${BIND}:${PORT}`)
   console.log(`[relay]   passkey rpID=${RP_ID} origin=${RP_ORIGIN}`)
-  console.log(`[relay]   GET  /api/v1/auth/oauth/providers`)
+  console.log(`[relay]   GET  /api/webauthn/providers`)
   // **这行要显眼**（2026-11-29）：密码登录只该出现在测试环境，
   // 而「开着它而不知道」是那种能一直活到生产的疏忽。
   console.log(PASSWORD_LOGIN_ENABLED

@@ -36,7 +36,7 @@ test('首帧超时：连上但不发 hello，连接必须被关掉', withHarness
 test('登录 token 不能当设备 token 用', async () => {
   const harness = await createHarness()
   try {
-    const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+    const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
     })).json()
@@ -64,7 +64,7 @@ test('hello 里的 deviceId 必须与 token 对应，不能张冠李戴', async 
     // 拿 F1 的 token 却声称是 F2
     const ws = new WebSocket(harness.ws)
     await new Promise((r) => ws.on('open', r))
-    const reg = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+    const reg = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
     })).json()
@@ -201,11 +201,11 @@ test('envelope 版本不对被拒（v !== 1）', async () => {
 test('协议版本不协商 1 时拒绝', async () => {
   const harness = await createHarness()
   try {
-    const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+    const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
     })).json()
-    const reg = await (await fetch(`${harness.base}/api/v1/devices/register`, {
+    const reg = await (await fetch(`${harness.base}/api/webauthn/devices`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
       body: JSON.stringify({ v: 1, device: { deviceId: '01JGXQ000000000000000000Q1', name: 'q', role: 'host', platform: 'linux', identityKey: IDENTITY_KEY } }),
     })).json()
@@ -247,11 +247,11 @@ test('hello.ack 的字段必须合法 —— 客户端会读它', async () => {
   const harness = await createHarness()
   try {
     // 走一遍与 join() 相同的两步（登录 + 登记），然后自己收 ack 原文。
-    const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+    const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
     })).json()
-    const reg = await (await fetch(`${harness.base}/api/v1/devices/register`, {
+    const reg = await (await fetch(`${harness.base}/api/webauthn/devices`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
       body: JSON.stringify({
         v: 1,

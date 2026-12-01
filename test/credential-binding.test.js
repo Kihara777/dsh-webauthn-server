@@ -18,7 +18,7 @@ import { closeAll, IDENTITY_KEY } from './support/ws.js'
 
 /** 登录 → 登记（带 credentialId）→ 连 WS，返回 socket 与用到的凭据。 */
 async function connectWithCredential(harness, { deviceId, credentialId, activate = true }) {
-  const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+  const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
   })).json()
@@ -32,7 +32,7 @@ async function connectWithCredential(harness, { deviceId, credentialId, activate
     harness.credentials.activate(credentialId)
   }
 
-  const reg = await (await fetch(`${harness.base}/api/v1/devices/register`, {
+  const reg = await (await fetch(`${harness.base}/api/webauthn/devices`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
     body: JSON.stringify({
       v: 1,

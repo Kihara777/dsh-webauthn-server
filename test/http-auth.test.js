@@ -12,7 +12,7 @@ let harness
 before(async () => { harness = await createHarness() })
 after(async () => { await harness.close() })
 
-const login = (body) => fetch(`${harness.base}/api/v1/auth/login`, {
+const login = (body) => fetch(`${harness.base}/api/webauthn/login/session`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
@@ -45,7 +45,7 @@ test('错密码一律 401，且不区分「账号不存在」', async () => {
 })
 
 test('认证发现返回合法 provider 表', async () => {
-  const res = await fetch(`${harness.base}/api/v1/auth/oauth/providers`)
+  const res = await fetch(`${harness.base}/api/webauthn/providers`)
   assert.equal(res.status, 200)
   const body = await res.json()
   assert.ok(Array.isArray(body.items))
@@ -54,14 +54,14 @@ test('认证发现返回合法 provider 表', async () => {
 })
 
 test('认证发现必须 no-store —— 缓存住会让过期的 provider 表继续用', async () => {
-  const res = await fetch(`${harness.base}/api/v1/auth/oauth/providers`)
+  const res = await fetch(`${harness.base}/api/webauthn/providers`)
   assert.equal(res.headers.get('cache-control'), 'no-store')
 })
 
 test('设备登记返回四字段 token 对（schema 是 .strict()）', async () => {
   const l = await login({ email: 'probe@local.test', password: 'probe-only-local-2026' })
   const { token } = await l.json()
-  const res = await fetch(`${harness.base}/api/v1/devices/register`, {
+  const res = await fetch(`${harness.base}/api/webauthn/devices`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({
@@ -86,7 +86,7 @@ test('请求体过大返回 413，不是让进程吃掉', async () => {
   const isolated = await createHarness()
   try {
     const huge = 'x'.repeat(100 * 1024)
-    const res = await fetch(`${isolated.base}/api/v1/auth/login`, {
+    const res = await fetch(`${isolated.base}/api/webauthn/login/session`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: huge, password: huge }),
@@ -98,7 +98,7 @@ test('请求体过大返回 413，不是让进程吃掉', async () => {
 })
 
 test('坏 JSON 返回 400', async () => {
-  const res = await fetch(`${harness.base}/api/v1/auth/login`, {
+  const res = await fetch(`${harness.base}/api/webauthn/login/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: '{not json',
@@ -118,7 +118,7 @@ test('坏 JSON 返回 400', async () => {
 test('中继没有的端点不会假装成功', async () => {
   const isolated = await createHarness()
   try {
-    const res = await fetch(`${isolated.base}/api/v1/devices`)
+    const res = await fetch(`${isolated.base}/api/webauthn/devices`)
     // **2026-11-29 起是 401 而不是 404**：中继不认识的路径现在落到
     // 隧道路由层，它对无会话请求回 PASSKEY_REQUIRED。
     // 「这里没有这个端点」这个事实没变 —— 变的是谁先接住了请求。

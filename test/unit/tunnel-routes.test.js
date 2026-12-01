@@ -22,7 +22,7 @@ async function harness() {
   const devices = new Map([[ 'tok-host', { deviceId: HOST_ID, role: 'host' } ], [ 'tok-client', { deviceId: 'c1', role: 'client' } ]])
   const http = createServer(async (req, res) => {
     const json = (r, status, body) => { r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(body)) }
-    if (req.method === 'POST' && req.url === '/api/v1/tunnels') {
+    if (req.method === 'POST' && req.url === '/api/webauthn/tunnels') {
       return routes.handleCreate(req, res, json)
     }
     json(res, 404, { error: { code: 'NOT_FOUND' } })
@@ -42,7 +42,7 @@ async function harness() {
 }
 
 async function create(base, token) {
-  return fetch(`${base}/api/v1/tunnels`, {
+  return fetch(`${base}/api/webauthn/tunnels`, {
     method: 'POST',
     headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
   })

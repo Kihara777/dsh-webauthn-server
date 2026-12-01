@@ -90,19 +90,19 @@ test('未知的 admin 子路径 → 404，不是静默成功', withHarness(async
 
 // ── 单台设备查询（不是目录）────────────────────────────────────
 
-test('GET /api/v1/devices/:id 返回 identityKey 与在线状态', withHarness(async (harness) => {
+test('GET /api/webauthn/devices/:id 返回 identityKey 与在线状态', withHarness(async (harness) => {
   const deviceId = '01JGXQ000000000000000000D1'
   // 登记一台 host
-  const login = await (await fetch(`${harness.base}/api/v1/auth/login`, {
+  const login = await (await fetch(`${harness.base}/api/webauthn/login/session`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
   })).json()
-  await fetch(`${harness.base}/api/v1/devices/register`, {
+  await fetch(`${harness.base}/api/webauthn/devices`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
     body: JSON.stringify({ v: 1, device: { deviceId, name: 'h', role: 'host', platform: 'linux', identityKey: 'A'.repeat(43) } }),
   })
 
-  const res = await fetch(`${harness.base}/api/v1/devices/${deviceId}`)
+  const res = await fetch(`${harness.base}/api/webauthn/devices/${deviceId}`)
   assert.equal(res.status, 200)
   const body = await res.json()
   // **identityKey 必须在** —— client 靠它发起 Noise 握手。
@@ -112,7 +112,7 @@ test('GET /api/v1/devices/:id 返回 identityKey 与在线状态', withHarness(a
 }))
 
 test('不存在的设备 → 404，不是「存在但离线」', withHarness(async (harness) => {
-  const res = await fetch(`${harness.base}/api/v1/devices/01JGXQ000000000000000000ZZ`)
+  const res = await fetch(`${harness.base}/api/webauthn/devices/01JGXQ000000000000000000ZZ`)
   // 两种情形对 client 的意义不同：不存在 = 这个 hostId 是错的；
   // 离线 = 找对了但人不在。
   assert.equal(res.status, 404)
@@ -120,7 +120,7 @@ test('不存在的设备 → 404，不是「存在但离线」', withHarness(asy
 }))
 
 test('没有列表端点 —— 我们的客户端不从列表选 host', withHarness(async (harness) => {
-  const res = await fetch(`${harness.base}/api/v1/devices`)
+  const res = await fetch(`${harness.base}/api/webauthn/devices`)
   // 上游有这一条；我们刻意没有：选择已经在 passkey 里做完了。
   //
   // **2026-11-29 起状态码从 404 变成 401**：中继不认识的路径现在会落到
@@ -149,7 +149,7 @@ test('密码登录必须显式开启 —— 由源码约定保证', () => {
 test('带账号 token 的登记授权：给出 userHandle，不偷看 hostId', withHarness(async (harness) => {
   // 密码登录的 token **没有 credentialId** —— 它说不清要登记哪台机器。
   // 这正是密码登录该退场的具体理由。
-  const res = await fetch(`${harness.base}/api/v1/devices/register-grant`, {
+  const res = await fetch(`${harness.base}/api/webauthn/devices/grant`, {
     method: 'POST',
     headers: { authorization: `Bearer ${await harness.loginToken()}` },
   })
@@ -158,6 +158,6 @@ test('带账号 token 的登记授权：给出 userHandle，不偷看 hostId', w
 }))
 
 test('没带 token 的登记授权 → 401', withHarness(async (harness) => {
-  const res = await fetch(`${harness.base}/api/v1/devices/register-grant`, { method: 'POST' })
+  const res = await fetch(`${harness.base}/api/webauthn/devices/grant`, { method: 'POST' })
   assert.equal(res.status, 401)
 }))

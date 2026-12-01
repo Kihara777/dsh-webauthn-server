@@ -23,10 +23,23 @@ import { createRelayServer } from '../src/server.js'
 
 const TERMINAL_CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 
-/** 逐行抄自客户端 `isOAuthEntryPath`。 */
+/**
+ * providers 入口路径的校验。
+ *
+ * ## 它曾经是「逐行抄自 dsh-go 客户端」
+ *
+ * 而 2026-12-01 她定了：**不再让 dsh-go 连我们的中继。**
+ * 三端（host / server / client）都是我们的，所以那条从别人那里抄来的
+ * 路径约束**不再是我们的约束** —— 留一份统一的 /api/webauthn/ 更好维护。
+ *
+ * 这里现在检查的是**我们自己的**规矩：
+ *     · 必须是 /api/webauthn/ 下的路径
+ *     · 不许有空白、反斜杠、`#`
+ *     · 不许有 `.` / `..` / `%`
+ */
 function isOAuthEntryPath(value) {
   return typeof value === 'string'
-    && /^\/api\/v1\/auth\/[^\s\\#]*$/.test(value)
+    && /^\/api\/webauthn\/[^\s\\#]*$/.test(value)
     && !TERMINAL_CONTROL.test(value)
     && !value.split('?')[0].split('/').some((s) => s === '.' || s === '..' || /%/.test(s))
 }
@@ -79,7 +92,7 @@ async function withServer(fn) {
 
 test('providers 响应能通过客户端逐行校验', async () => {
   await withServer(async (base) => {
-    const res = await fetch(`${base}/api/v1/auth/oauth/providers`)
+    const res = await fetch(`${base}/api/webauthn/providers`)
     assert.equal(res.status, 200, '必须是 200——404 会让客户端走 legacy 降级，等于没有 provider')
     const body = await res.json()
     const providers = parseAsClient(body)
@@ -89,7 +102,7 @@ test('providers 响应能通过客户端逐行校验', async () => {
 
 test('声明 devicePairing 后，客户端会自己追加配对入口', async () => {
   await withServer(async (base) => {
-    const body = await (await fetch(`${base}/api/v1/auth/oauth/providers`)).json()
+    const body = await (await fetch(`${base}/api/webauthn/providers`)).json()
     const providers = parseAsClient(body)
     const pairing = providers.find((p) => p.id === 'dsh-go-pairing-v1')
     assert.ok(pairing, '上游最小版缺的就是这个能力')
@@ -99,7 +112,7 @@ test('声明 devicePairing 后，客户端会自己追加配对入口', async ()
 
 test('不带 capabilities 时客户端不会追加配对——证明是我们声明出来的', async () => {
   // 反例：如果客户端无论如何都追加，上面那个断言就毫无意义。
-  const withoutCaps = { items: [{ id: 'passkey', displayName: '安全密钥', startUrl: '/api/v1/auth/passkey/start' }] }
+  const withoutCaps = { items: [{ id: 'passkey', displayName: '安全密钥', startUrl: '/api/webauthn/login/page' }] }
   const providers = parseAsClient(withoutCaps)
   assert.equal(providers.find((p) => p.id === 'dsh-go-pairing-v1'), undefined)
 })
@@ -111,7 +124,7 @@ test('登录产物字段与客户端期望一致', async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${server.address().port}`
   try {
-    const res = await fetch(`${base}/api/v1/auth/login`, {
+    const res = await fetch(`${base}/api/webauthn/login/session`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'x', password: 'y' }),
@@ -130,7 +143,7 @@ test('登录产物字段与客户端期望一致', async () => {
 
 test('登录失败返回 401，不是 200 + 空字段', async () => {
   await withServer(async (base) => {
-    const res = await fetch(`${base}/api/v1/auth/login`, {
+    const res = await fetch(`${base}/api/webauthn/login/session`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'x', password: 'y' }),
@@ -141,7 +154,7 @@ test('登录失败返回 401，不是 200 + 空字段', async () => {
 
 test('中继没有的端点不会假装成功（200 空响应是最糟的）', async () => {
   await withServer(async (base) => {
-    const res = await fetch(`${base}/api/v1/devices`)
+    const res = await fetch(`${base}/api/webauthn/devices`)
     // **这个 harness 没接隧道路由**（只传了 login），所以走到的是 404 兜底。
     // 接了路由之后同一条路径会变成 401 —— 两种都不是 200，而以这个测试
     // 关心的事（不假装成功）来看，两者都满足。

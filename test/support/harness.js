@@ -137,7 +137,7 @@ export async function createHarness(options = {}) {
     passkey,
     credentials,
     hostId,
-    bindBaseUrl: 'https://relay.test/passkey/bind',
+    bindBaseUrl: 'https://relay.test/api/webauthn/bind/page',
     returnUrlAllowlist: [],
   })
   const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId })
@@ -241,7 +241,7 @@ export async function createHarness(options = {}) {
     },
     /** 拿一个账号 token（测试用）。 */
     loginToken: async () => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+      const res = await fetch(`http://127.0.0.1:${port}/api/webauthn/login/session`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: 'probe@local.test', password: 'probe-only-local-2026' }),
       })
