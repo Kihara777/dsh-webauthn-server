@@ -43,6 +43,16 @@ FROM node:24-slim
 
 WORKDIR /app
 
+# **自带 Redis**（2026-12-02）。
+#
+# 理由：「都给你了，我不藏着，也不找借口」—— 用户部署这一个镜像，
+# 不该还需要另外准备一个 Redis。它默认不启动（见 docker/entrypoint.sh），
+# 只在 PERSISTENT_SESSIONS=1 且没给 REDIS_URL 时起来。
+#
+# **redis-cli 也装上**：entrypoint 用它探活，而探活不该靠 sleep。
+RUN apt-get update && apt-get install -y --no-install-recommends redis-server \
+ && rm -rf /var/lib/apt/lists/*
+
 # 协议包作为**本地依赖**装进来：路径固定，lock 里不用记。
 COPY --from=protocol /build/src/packages/protocol ./vendor/protocol
 
@@ -56,8 +66,9 @@ RUN mkdir -p node_modules/@dsh-remote \
 
 COPY src ./src
 COPY public ./public
+COPY docker ./docker
 
-RUN chown -R node:node /app
+RUN chown -R node:node /app && chmod +x /app/docker/entrypoint.sh
 USER node
 
 ENV NODE_ENV=production
@@ -67,4 +78,5 @@ EXPOSE 8899
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8899)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["node", "src/main.js"]
+# **走 entrypoint**：它决定要不要起本地 Redis。
+ENTRYPOINT ["/app/docker/entrypoint.sh"]
