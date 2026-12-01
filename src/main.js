@@ -173,6 +173,12 @@ const inner = createRelayServer({
   passkey,
   admin,
   adminPage: () => renderAdminPage({ hostId, hostName }),
+  // **与检测同源**：这份能力表就是判断「自动登录能不能用」的那一份。
+  //
+  // 用闭包而不是现值 —— `relaySessions` 在下面才构造（它要等 Redis 连接，
+  // 而 createRelayServer 是同步的）。箭头函数在**调用时**求值，所以
+  // 服务器一收到请求就一定能拿到已构造好的那一份。
+  serverInfo: () => ({ capabilities: relaySessions.capabilities() }),
   /**
    * 登录之后登记这台机器。
    *

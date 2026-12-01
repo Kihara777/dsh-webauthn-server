@@ -21,11 +21,18 @@ test('脚本能通过语法检查 —— 解析失败就是「点了没反应」
   assert.doesNotThrow(() => new Function(script), '绑定页脚本有语法错误')
 })
 
-test('**一个网络请求都没有**', () => {
-  // 这是 2026-11-28 定稿的核心：attestation 从浏览器直接送到 host，
+test('页面只发一条请求，且那一条不携带任何用户数据', () => {
+  // 2026-11-28 定稿的核心：**attestation 从浏览器直接送到 host**，
   // 中继连「绑定成没成」都不该知道。
-  for (const forbidden of ['fetch(', 'XMLHttpRequest', 'navigator.sendBeacon', 'new WebSocket']) {
-    assert.ok(!script.includes(forbidden), `绑定页里出现了 ${forbidden} —— 数据会经过中继`)
+  //
+  // 2026-12-01 加了一条例外：页面要问中继「你存不存会话」才能如实展示。
+  // **那一条是匿名的、只读的、没有参数** —— 它不改变上面那条结论。
+  const fetches = script.match(/fetch\([^)]*\)/g) ?? []
+  assert.equal(fetches.length, 1, `页面发了 ${fetches.length} 条请求`)
+  assert.match(fetches[0], /\/api\/webauthn\/info/, '唯一允许的请求是那条只读的自描述')
+  // 其余通道一律不许 —— 它们都能带着数据出去。
+  for (const forbidden of ['XMLHttpRequest', 'navigator.sendBeacon', 'new WebSocket']) {
+    assert.ok(!script.includes(forbidden), `绑定页里出现了 ${forbidden}`)
   }
 })
 
@@ -81,10 +88,8 @@ test('缺 options 时明确拒绝，不静默降级', () => {
 
 test('页面支持 get 模式 —— 登录也走同一条纯静态路径', () => {
   const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
-  // **逻辑在本地完成**：这一页不许发任何请求。
-  assert.equal(/fetch\s*\(/.test(html), false, '页面发起了网络请求')
-  assert.equal(/XMLHttpRequest/.test(html), false)
-  assert.equal(/navigator\.sendBeacon/.test(html), false)
+  // 「不发请求」那条由上面单独一个测试盯着（它按**脚本块**数 fetch 条数，
+  // 比这里的整页 grep 更准）。这里只管两种模式走同一条路。
 
   // 两种模式都必须走 «读 fragment → WebAuthn → 跳回»
   assert.match(html, /credentials\.create\(/)
@@ -100,4 +105,42 @@ test('登录结果里的 userHandle 允许为 null', () => {
   // 有些验证器不返回 userHandle。**那不代表失败** —— discoverable 凭据
   // 会把 userHandle 编进 authenticatorData，由验证方解析。
   assert.match(html, /userHandle: cred\.response\.userHandle \? b64url\(cred\.response\.userHandle\) : null/)
+})
+
+test('info 端点与检测同源 —— 页面不自己推断', async () => {
+  // **这一条是透明度设计的核心判据**：
+  // 页面显示的「支不支持自动登录」必须来自 relaySessions.capabilities()，
+  // 而不是页面自己另写一份判断。两份判断一定会漂。
+  const { createHarness } = await import('../support/harness.js')
+  const harness = await createHarness({ serverCapabilities: ['persistent-sessions.v1'] })
+  try {
+    const res = await fetch(`${harness.base}/api/webauthn/info`)
+    assert.equal(res.status, 200)
+    const info = await res.json()
+    assert.ok(info.capabilities.includes('persistent-sessions.v1'))
+    // **由能力推出来，不单独判断。**
+    assert.equal(info.autoLoginAvailable, true)
+    assert.equal(info.storage.persistentSessions, true)
+  } finally { await harness.close() }
+})
+
+test('没开持久化时 info 说清「零存储」', async () => {
+  const { createHarness } = await import('../support/harness.js')
+  const harness = await createHarness()
+  try {
+    const info = await (await fetch(`${harness.base}/api/webauthn/info`)).json()
+    assert.deepEqual(info.capabilities, [])
+    assert.equal(info.autoLoginAvailable, false)
+    assert.equal(info.storage.persistentSessions, false)
+    // **如实列出磁盘上有什么** —— 不美化，也不假装「什么都不存」。
+    assert.ok(info.storage.onDisk.length > 0, '零存储不等于什么都不存，要如实说')
+    assert.ok(info.storage.neverOnDisk.includes('会话内容'))
+  } finally { await harness.close() }
+})
+
+test('页面把结论显示出来，不重新推断', () => {
+  const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
+  assert.match(html, /\/api\/webauthn\/info/)
+  // **页面里不该出现自己的能力判断** —— 它只读别人的结论。
+  assert.equal(/persistent-sessions\.v1/.test(html), false, '页面自己判断了能力')
 })

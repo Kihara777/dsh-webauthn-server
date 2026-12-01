@@ -45,6 +45,7 @@
 
 <h1>绑定安全密钥</h1>
 <p class="sub">请插上钥匙，然后在提示时碰一下。</p>
+<div id="server-info" class="sub"></div>
 <pre id="out">准备中…</pre>
 
 <script>
@@ -70,6 +71,28 @@
     var t = s.split('-').join('+').split('_').join('/')
     return Uint8Array.from(atob(t), function (c) { return c.charCodeAt(0) })
   }
+
+  // 0. 问一下这台中继的存储策略。
+  //
+  // **这一条请求不携带任何用户数据** —— 它是匿名的、只读的。
+  // 而它要说的话必须和「中继自己怎么判断」同源，否则页面会承诺
+  // 中继做不到的事。所以那边读的是 relaySessions.capabilities()，
+  // 这里只是把那个结论显示出来，**不重新推断**。
+  ;(function showServerInfo() {
+    var box = document.getElementById('server-info')
+    fetch('/api/webauthn/info')
+      .then(function (r) { return r.ok ? r.json() : null })
+      .then(function (info) {
+        if (!info) { box.textContent = ''; return }
+        box.textContent = info.storage.persistentSessions
+          ? '这台中继会保存会话 —— 重启后不用重新验证。'
+          : '这台中继不保存任何会话 —— 重启后需要重新验证（零存储）。'
+      })
+      .catch(function () {
+        // **查不到就说查不到**，不要假装它支持或不支持。
+        box.textContent = '无法确认这台中继的存储策略。'
+      })
+  })()
 
   // 1. 读 fragment。**这是这份页面唯一的输入。**
   var params = new URLSearchParams(location.hash.slice(1))

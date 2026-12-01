@@ -215,7 +215,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, deviceRegisterGrant, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, deviceRegisterGrant, serverInfo, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -286,6 +286,37 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         const result = deviceRegisterGrant(accountToken)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
         return json(res, 200, result)
+      }
+
+      // ── 服务器自描述（**只读**）──────────────────────────────────
+      //
+      // ## 为什么要有这一条
+      //
+      // 「这台中继会不会存我的会话」直接影响用户的选择（要不要开自动登录）。
+      // 而那个答案**不能让用户去猜**，也不能让两个页面的说法不一致。
+      //
+      // ## 关键：与检测走同一数据源
+      //
+      // 中继判断「支不支持自动登录」用的是 `relaySessions.capabilities()`。
+      // **这个端点读的就是同一个东西** —— 不是另写一份判断。
+      //
+      // 两份判断一定会漂，而漂了之后页面会承诺中继做不到的事。
+      const info = serverInfo?.()
+      if (req.method === 'GET' && path === '/api/webauthn/info' && info !== undefined) {
+        return json(res, 200, {
+          // **能力表** —— 与 hello.ack 里那份同源。
+          capabilities: info.capabilities,
+          // 一句话说清「零存储」在这台服务器上的实际含义。
+          storage: {
+            // 会话会不会持久化。**false = 零存储生效**。
+            persistentSessions: info.capabilities.includes('persistent-sessions.v1'),
+            // 磁盘上会有哪些东西 —— 如实列，不美化。
+            onDisk: ['设备登记（deviceId + identityKey）'],
+            neverOnDisk: ['会话内容', '访问记录', '哪把钥匙连过哪台机器'],
+          },
+          // 自动登录能不能用 —— **由上面的能力推出来，不单独判断**。
+          autoLoginAvailable: info.capabilities.includes('persistent-sessions.v1'),
+        })
       }
 
       // ── 绑定页 ──────────────────────────────────────────────────

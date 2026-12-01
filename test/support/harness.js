@@ -157,6 +157,8 @@ export async function createHarness(options = {}) {
   const server = createRelayServer({
     login, register, passkey, admin,
     adminPage: () => renderAdminPage({ hostId, hostName: 'harness' }),
+    // **与生产同源**：能力表就是 hello.ack 里那一份，不另算。
+    serverInfo: () => ({ capabilities: options.serverCapabilities ?? [] }),
     // **隧道路由层**：放在 server.js 的兜底位置，只接「中继不认识」的路径。
     // 测试里有专门一组断言盯着它不会吞掉中继自己的端点。
     tunnelRouter: async (req, res) => {
