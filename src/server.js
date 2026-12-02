@@ -332,14 +332,46 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //
       // 换句话说：**中继连「绑定成功没有」都不知道。**
       // 它只提供这份 JS，而数据全程走浏览器与 host 之间的 fragment。
-      if (req.method === 'GET' && path === '/api/webauthn/bind/page') {
-        const html = await readFile(new URL('../public/bind.html', import.meta.url), 'utf8')
+      // ── 两张页面 + 一份共用模块（2026-12-02）──────────────────
+      //
+      // 原来是**一张页面 + 一个 `m` 参数**切换绑定与登录。拆开之后：
+      //
+      //     /api/webauthn/bind/page   绑定（create）
+      //     /api/webauthn/login/page  登录（get）
+      //     /api/webauthn/page.js     **共用逻辑**
+      //
+      // 两页各自只是一层薄壳 —— 意图写在名字里，不用读 URL 才知道它做什么。
+      // 而 `m` 参数那种设计还有一个隐蔽的代价：`if (mode === 'get')` 那半
+      // 在默认路径下永远走不到，**走不到就等于没测**。
+      const pageFiles = {
+        '/api/webauthn/bind/page': 'bind.html',
+        '/api/webauthn/login/page': 'login.html',
+      }
+      if (req.method === 'GET' && pageFiles[path] !== undefined) {
+        const html = await readFile(new URL(`../public/${pageFiles[path]}`, import.meta.url), 'utf8')
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
-          // **no-store**：这是带一次性数据的引导页，缓存住会让用户重放旧参数。
+          // **no-store**：页面带着一次性的 fragment 参数，
+          // 缓存住会让用户重放旧数据。
           'cache-control': 'no-store',
         })
         res.end(html)
+        return undefined
+      }
+      if (req.method === 'GET' && path === '/api/webauthn/page.js') {
+        const js = await readFile(new URL('../public/webauthn.js', import.meta.url), 'utf8')
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          // **可长期缓存**：它是纯粹的静态逻辑，不含任何用户数据。
+          //
+          // 而「离线可用」正是靠这一条 —— 下载过一次之后，
+          // 后续即使断网，浏览器也能从缓存里拿到它。
+          //
+          // 内容变则 URL 该变（带 rev）；现在没有 rev，所以给一个短些的
+          // max-age 而不是 immutable：**变了要能被换掉**。
+          'cache-control': 'public, max-age=3600',
+        })
+        res.end(js)
         return undefined
       }
 

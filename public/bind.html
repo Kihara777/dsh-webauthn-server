@@ -1,39 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DSH Remote — 绑定安全密钥</title>
-<!--
-  中继侧的绑定页。
-
-  ## 它做什么
-
-  读 location.hash 里的三样东西，做一次 WebAuthn 注册，然后**直接跳回 host**。
-
-  ## 它不做什么
-
-  **一个网络请求都没有。** 没有 fetch、没有 XHR、不发任何东西给中继。
-  attestation 从浏览器直接送到 host（跳回时带在 fragment 里）。
-
-  这是 2026-11-28 定稿的那条：中继只提供这份 JS，
-  **连「绑定成功没有」它都看不到。**
-
-  ## 为什么数据在 fragment 里
-
-  `#` 之后的**不发给服务器** —— 浏览器的规矩。所以中继服务器收到的
-  只是 `GET /passkey/bind`，没有 query、没有 fragment：
-  它连 pendingId 与 challenge 都看不到。
-
-  ## 它唯一的信任缺口
-
-  这份 JS 由中继提供，**中继可以篡改它**（改成把 attestation 也发一份）。
-  那是「选择用这台中继」时就付掉的代价。日后可以用 release 的 hash 校验补。
-
-  ## 纪律
-
-  **不用模板字符串、不用正则字面量、不用反引号。**
-  2026-11-27 我在那种地方把反斜杠、换行、反引号各写错过一次，
-  每个都让整段脚本解析失败，而表现都是「按钮点了没反应」。
--->
+<title>绑定安全密钥</title>
 <style>
   :root { color-scheme: dark }
   body { font: 16px/1.7 system-ui, sans-serif; max-width: 30rem; margin: 4rem auto; padding: 0 1.25rem; background:#111; color:#eee }
@@ -48,159 +16,29 @@
 <div id="server-info" class="sub"></div>
 <pre id="out">准备中…</pre>
 
+<script src="/api/webauthn/page.js"></script>
 <script>
 (function () {
   var out = document.getElementById('out')
-
   function log(msg, cls) {
     out.innerHTML += (cls ? '<span class="' + cls + '">' + msg + '</span>' : msg)
       + String.fromCharCode(10)
   }
 
-  // base64url 编解码。**刻意不用正则字面量** —— 这条页面里不写任何
-  // 带反斜杠的正则，理由见文件头。
-  function b64url(buf) {
-    var bytes = new Uint8Array(buf)
-    var bin = ''
-    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
-    var b = btoa(bin)
-    return b.split('+').join('-').split('/').join('_').split('=').join('')
-  }
-
-  function fromB64url(s) {
-    var t = s.split('-').join('+').split('_').join('/')
-    return Uint8Array.from(atob(t), function (c) { return c.charCodeAt(0) })
-  }
-
-  // 0. 问一下这台中继的存储策略。
-  //
-  // **这一条请求不携带任何用户数据** —— 它是匿名的、只读的。
-  // 而它要说的话必须和「中继自己怎么判断」同源，否则页面会承诺
-  // 中继做不到的事。所以那边读的是 relaySessions.capabilities()，
-  // 这里只是把那个结论显示出来，**不重新推断**。
-  ;(function showServerInfo() {
-    var box = document.getElementById('server-info')
-    fetch('/api/webauthn/info')
-      .then(function (r) { return r.ok ? r.json() : null })
-      .then(function (info) {
-        if (!info) { box.textContent = ''; return }
-        box.textContent = info.storage.persistentSessions
-          ? '这台中继会保存会话 —— 重启后不用重新验证。'
-          : '这台中继不保存任何会话 —— 重启后需要重新验证（零存储）。'
-      })
-      .catch(function () {
-        // **查不到就说查不到**，不要假装它支持或不支持。
-        box.textContent = '无法确认这台中继的存储策略。'
-      })
-  })()
-
-  // 1. 读 fragment。**这是这份页面唯一的输入。**
-  var params = new URLSearchParams(location.hash.slice(1))
-  var p = params.get('p')
-  var c = params.get('c')
-  var o = params.get('o')
-  var r = params.get('r')
-  // mode：create（绑定，默认）或 get（登录）。
-  // **两种都用同一页、同一条路**：逻辑本地做，结果进 fragment 跳回去。
-  var mode = params.get('m') || 'create'
-
-  if (!p || !o || !r) {
-    log('缺少参数。', 'bad')
-    log('这个页面必须从 host 的管理面板点「绑定」打开 ——')
-    log('直接访问它（不带 #p / #c / #r）什么也做不了。')
-    return
-  }
-
-  // **不属于任何服务器的校验也要做** —— 免得把 attestation 送到别处。
-  if (r.indexOf('http://') !== 0 && r.indexOf('https://') !== 0) {
-    log('回调地址不合法。', 'bad')
-    return
-  }
-
-  if (!window.isSecureContext || !navigator.credentials) {
-    log('这个地址不是安全上下文，WebAuthn 不可用。', 'bad')
-    log('请用 https 或 localhost 打开。')
-    return
-  }
-
-  log('→ 等待你碰一下钥匙…')
-
-  // 2. 做 WebAuthn。
-  //
-  // ## 用 host 给的那份 options，不自己编（2026-11-28 修）
-  //
-  // 原来这一页自己编了一份 user —— 于是钥匙里记下的是 `dsh-remote`，
-  // 而**设计要的是 hostId 与 host name**（截图里能直接看到那个差异）。
-  //
-  // 现在 options 整份从 fragment 来，而 fragment 不经过任何服务器。
-  var publicKey
-  try {
-    var json = new TextDecoder().decode(fromB64url(o))
-    publicKey = JSON.parse(json)
-    // **二进制字段要还原**：JSON 里它们是 base64url 字符串。
-    publicKey.challenge = fromB64url(publicKey.challenge)
-    if (publicKey.user && publicKey.user.id) publicKey.user.id = fromB64url(publicKey.user.id)
-    if (publicKey.excludeCredentials) {
-      publicKey.excludeCredentials = publicKey.excludeCredentials.map(function (cr) {
-        return { type: cr.type, id: fromB64url(cr.id), transports: cr.transports }
-      })
-    }
-  } catch (e) {
-    log('✘ host 给的选项解析失败：' + e.message, 'bad')
-    return
-  }
-
-  function back(payload, key) {
-    var encoded = b64url(new TextEncoder().encode(JSON.stringify(payload)))
-    // **跳回 host**，数据带在 fragment 里 —— 不经过中继的网络栈。
-    // 用 replace 而不是 assign：**别把凭据留在浏览器历史里**。
-    location.replace(r + '#' + key + '=' + encoded + '&p=' + encodeURIComponent(p))
-  }
-
-  if (mode === 'get') {
-    // ── 登录：只要一个 assertion ──────────────────────────────
-    if (publicKey.allowCredentials) {
-      publicKey.allowCredentials = publicKey.allowCredentials.map(function (cr) {
-        return { type: cr.type, id: fromB64url(cr.id), transports: cr.transports }
-      })
-    }
-    navigator.credentials.get({ publicKey: publicKey }).then(function (cred) {
-      log('✔ 钥匙已响应，正在交回 host…', 'ok')
-      back({
-        id: cred.id,
-        rawId: b64url(cred.rawId),
-        type: cred.type,
-        response: {
-          clientDataJSON: b64url(cred.response.clientDataJSON),
-          authenticatorData: b64url(cred.response.authenticatorData),
-          signature: b64url(cred.response.signature),
-          userHandle: cred.response.userHandle ? b64url(cred.response.userHandle) : null,
-        },
-      }, 'asm')
-    }).catch(function (e) {
-      log('✘ ' + (e && e.message ? e.message : String(e)), 'bad')
+  // **问一下这台中继的存储策略**（唯一一条请求，匿名只读、不带参数）。
+  // 它说的必须与中继自己的判断同源，所以那边读的是 relaySessions.capabilities()。
+  fetch('/api/webauthn/info')
+    .then(function (r) { return r.ok ? r.json() : null })
+    .then(function (info) {
+      if (!info) return
+      document.getElementById('server-info').textContent = info.storage.persistentSessions
+        ? '这台中继会保存会话 —— 重启后不用重新验证。'
+        : '这台中继不保存任何会话 —— 重启后需要重新验证（零存储）。'
     })
-    return
-  }
+    .catch(function () {
+      document.getElementById('server-info').textContent = '无法确认这台中继的存储策略。'
+    })
 
-  navigator.credentials.create({ publicKey: publicKey }).then(function (cred) {
-    log('✔ 钥匙已响应，正在交回 host…', 'ok')
-
-    var payload = {
-      id: cred.id,
-      rawId: b64url(cred.rawId),
-      type: cred.type,
-      response: {
-        clientDataJSON: b64url(cred.response.clientDataJSON),
-        attestationObject: b64url(cred.response.attestationObject),
-        transports: cred.response.getTransports ? cred.response.getTransports() : [],
-      },
-    }
-
-    back(payload, 'att')
-  }).catch(function (e) {
-    log('✘ ' + (e && e.message ? e.message : String(e)), 'bad')
-  })
-
+  window.DshWebauthn.create(log)
 })()
 </script>

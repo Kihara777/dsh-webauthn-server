@@ -10,8 +10,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
+// ## 2026-12-02：逻辑从页面里搬进了共用模块
+//
+// 原来这些判据对着 `bind.html` 的内联脚本；现在那套逻辑在
+// `public/webauthn.js`，**判据跟着搬过来，而不是删掉**。
 const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
-const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+const script = readFileSync(new URL('../../public/webauthn.js', import.meta.url), 'utf8')
 
 test('页面有脚本块', () => {
   assert.ok(script, '没有 <script> 块')
@@ -27,12 +31,16 @@ test('页面只发一条请求，且那一条不携带任何用户数据', () =>
   //
   // 2026-12-01 加了一条例外：页面要问中继「你存不存会话」才能如实展示。
   // **那一条是匿名的、只读的、没有参数** —— 它不改变上面那条结论。
-  const fetches = script.match(/fetch\([^)]*\)/g) ?? []
-  assert.equal(fetches.length, 1, `页面发了 ${fetches.length} 条请求`)
-  assert.match(fetches[0], /\/api\/webauthn\/info/, '唯一允许的请求是那条只读的自描述')
+  // **共用模块里一个请求都没有** —— 那是核心断言。
+  assert.equal((script.match(/fetch\(/g) ?? []).length, 0, '共用模块里出现了 fetch')
+
+  // **页面里只有一条**：问中继的存储策略。
+  const pageFetches = html.match(/fetch\('[^']*'\)/g) ?? []
+  assert.equal(pageFetches.length, 1, `页面发了 ${pageFetches.length} 条请求`)
+  assert.match(pageFetches[0], /\/api\/webauthn\/info/, '唯一允许的请求是那条只读的自描述')
   // 其余通道一律不许 —— 它们都能带着数据出去。
   for (const forbidden of ['XMLHttpRequest', 'navigator.sendBeacon', 'new WebSocket']) {
-    assert.ok(!script.includes(forbidden), `绑定页里出现了 ${forbidden}`)
+    assert.ok(!script.includes(forbidden), `共用模块里出现了 ${forbidden}`)
   }
 })
 
@@ -61,9 +69,8 @@ test('不用正则字面量 —— 模板/转义吞反斜杠那类坑', () => {
 })
 
 test('缺参数时给出可读的说明，而不是静默失败', () => {
-  assert.ok(script.includes('缺少参数'), '缺参数时没有提示')
-  // 而且要说清「该从哪儿打开」—— 否则用户以为页面坏了。
-  assert.ok(script.includes('管理面板'), '没告诉用户该从哪里打开')
+  // **行为没变，措辞变了** —— 判据盯的是「有没有告诉用户该从哪打开」。
+  assert.ok(script.includes('必须从 host 的管理面板打开'), '缺参数时没告诉用户该从哪里打开')
 })
 
 test('检查安全上下文 —— 不然只有一句 Cannot read properties of undefined', () => {
@@ -83,11 +90,13 @@ test('用 host 给的 options，不自己编 user', () => {
 test('缺 options 时明确拒绝，不静默降级', () => {
   // 旧版链接只有 c 没有 o。**静默降级会记下错误的信息**，
   // 而那正是这条修正要解决的问题。
-  assert.ok(script.includes("!p || !o || !r"), '缺 options 时没有拒绝')
+  // **缺任何一个都必须拒绝** —— 静默降级会记下错误的信息。
+  assert.ok(script.includes("!params.get('p') || !params.get('o') || !params.get('r')"),
+    '缺参数时没有拒绝')
 })
 
-test('页面支持 get 模式 —— 登录也走同一条纯静态路径', () => {
-  const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
+test('**两条路各自独立** —— 绑定 create、登录 get', () => {
+  const html = script
   // 「不发请求」那条由上面单独一个测试盯着（它按**脚本块**数 fetch 条数，
   // 比这里的整页 grep 更准）。这里只管两种模式走同一条路。
 
@@ -104,7 +113,7 @@ test('登录结果里的 userHandle 允许为 null', () => {
   const html = readFileSync(new URL('../../public/bind.html', import.meta.url), 'utf8')
   // 有些验证器不返回 userHandle。**那不代表失败** —— discoverable 凭据
   // 会把 userHandle 编进 authenticatorData，由验证方解析。
-  assert.match(html, /userHandle: cred\.response\.userHandle \? b64url\(cred\.response\.userHandle\) : null/)
+  assert.match(script, /userHandle: cred\.response\.userHandle \? b64url\(cred\.response\.userHandle\) : null/)
 })
 
 test('info 端点与检测同源 —— 页面不自己推断', async () => {

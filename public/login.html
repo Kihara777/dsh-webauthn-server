@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>用安全密钥登录</title>
+<style>
+  :root { color-scheme: dark }
+  body { font: 16px/1.7 system-ui, sans-serif; max-width: 30rem; margin: 4rem auto; padding: 0 1.25rem; background:#111; color:#eee }
+  h1 { font-size: 1.3rem; margin-bottom:.25rem }
+  p.sub { color:#999; margin-top:0 }
+  #out { background:#000; padding:1rem; border-radius:.5rem; font-size:.9rem; white-space:pre-wrap; min-height:3rem }
+  .ok { color:#6c6 } .bad { color:#f66 }
+</style>
+
+<h1>用安全密钥登录</h1>
+<p class="sub">请插上钥匙，然后在提示时碰一下。</p>
+<div id="server-info" class="sub"></div>
+<pre id="out">准备中…</pre>
+
+<script src="/api/webauthn/page.js"></script>
+<script>
+(function () {
+  var out = document.getElementById('out')
+  function log(msg, cls) {
+    out.innerHTML += (cls ? '<span class="' + cls + '">' + msg + '</span>' : msg)
+      + String.fromCharCode(10)
+  }
+
+  // **问一下这台中继的存储策略**（唯一一条请求，匿名只读、不带参数）。
+  // 它说的必须与中继自己的判断同源，所以那边读的是 relaySessions.capabilities()。
+  fetch('/api/webauthn/info')
+    .then(function (r) { return r.ok ? r.json() : null })
+    .then(function (info) {
+      if (!info) return
+      document.getElementById('server-info').textContent = info.storage.persistentSessions
+        ? '这台中继会保存会话 —— 重启后不用重新验证。'
+        : '这台中继不保存任何会话 —— 重启后需要重新验证（零存储）。'
+    })
+    .catch(function () {
+      document.getElementById('server-info').textContent = '无法确认这台中继的存储策略。'
+    })
+
+  window.DshWebauthn.get(log)
+})()
+</script>
