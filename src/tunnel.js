@@ -196,12 +196,29 @@ export class HostTunnel {
 }
 
 /** 把 Node 的 req 头转成 HeaderList。**去掉逐跳头**（RFC 9110 §7.6.1）。 */
+/** 「这一页是经中继转发的客户端页面」—— 由**我们的中继**加上。 */
+export const CLIENT_PAGE_HEADER = 'x-dsh-client-page'
+
 function headersOf(req) {
   const out = []
+  // ## 中继主动标记「这是客户端页面」（2026-12-05 她定的）
+  //
+  // host 需要区分两种页面：
+  //
+  //     host 页面    直连 dsh（harukax.lan:8625）     ← 可以改 hostId
+  //     client 页面  经中继转发（dsh.g41.moe）         ← **不行**
+  //
+  // 而这两种请求到了 host 那一层长得一样 —— 除非由中继主动说明。
+  //
+  // **为什么这一侧加是对的**：浏览器伪造不了「中继没加」这件事。
+  // 反方向（host 注入 nonce）不成立 —— 中继转发的是同一份 HTML。
+  //
+  // 同名头一律先剔掉：不让上游带着一个假值进来。
+  const forged = []
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue
     const lower = name.toLowerCase()
-    // 这些头属于「这一跳」，不该转发给下一跳。
+    if (lower === CLIENT_PAGE_HEADER) continue
     if (HOP_BY_HOP.has(lower)) continue
     if (Array.isArray(value)) {
       for (const v of value) out.push([name, v])
@@ -209,6 +226,8 @@ function headersOf(req) {
       out.push([name, value])
     }
   }
+  // **最后再追加我们自己那一份** —— 剔掉伪造的之后写真的。
+  out.push([CLIENT_PAGE_HEADER, '1'])
   return out
 }
 

@@ -89,3 +89,19 @@ test('不存在的设备 —— 明确 404，不静默成功', () => {
   r.accountTokens.set('t1', { credentialId: 'c1' })
   assert.equal(r.deviceRevoke({ accountToken: 't1', deviceId: 'ghost' }).code, 'NO_SUCH_DEVICE')
 })
+
+// ── 中继标记「这是客户端页面」（2026-12-05）──────────────────
+//
+// host 要区分「直连的 host 页面」与「经中继转发的 client 页面」，
+// 而两者到了 host 那层长得一样 —— 除非中继主动说明。
+//
+// **这一侧加是对的**：浏览器伪造不了「中继没加」这件事。
+test('中继给转发的请求加客户端页面标记', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../../src/tunnel.js', import.meta.url), 'utf8')
+  assert.match(src, /CLIENT_PAGE_HEADER = 'x-dsh-client-page'/, '没有定义标记头')
+  // 同名头要先剔掉 —— 不让上游带着假值进来
+  assert.match(src, /if \(lower === CLIENT_PAGE_HEADER\) continue/, '没有剔掉伪造的同名头')
+  // 最后追加我们自己的那一份
+  assert.match(src, /out\.push\(\[CLIENT_PAGE_HEADER, '1'\]\)/, '没有追加真值')
+})
