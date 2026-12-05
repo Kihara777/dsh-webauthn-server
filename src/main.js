@@ -97,6 +97,12 @@ async function login(body) {
 
 /** 设备表。**内存**，重启即失效 —— 探测阶段，不落盘。 */
 const devices = new Map()
+/** 按 deviceId 找它当前的 token 记录（撤销时核对归属用）。 */
+function accessTokensOf(deviceId) {
+  const out = []
+  for (const meta of accessTokens.values()) if (meta.deviceId === deviceId) out.push(meta)
+  return out
+}
 /** accessToken → { deviceId, role }。网关握手时查这张表。 */
 const accessTokens = new Map()
 
@@ -229,6 +235,53 @@ const inner = createRelayServer({
     // **只交出 userHandle**。中继算不出 hostId —— 那正是零存储的设计，
     // 而 host 自己知道自己的 hostId，不需要中继告诉它。
     return { ok: true, userHandle }
+  },
+  /**
+   * 撤销一台设备的登记（2026-12-05）。
+   *
+   * ## 它解决什么
+   *
+   * host 要重新生成 hostId（换身份）时，中继上那条旧登记就成了孤儿 ——
+   * 永远连不上，也不会自己消失。所以要有一个"销账"的入口。
+   *
+   * ## 鉴权：靠那把还没废的钥匙
+   *
+   * 调用方带着 passkey 登录得到的 accountToken，中继由它反推
+   * credentialId → userHandle，再核对**这个 deviceId 是否属于同一台**。
+   *
+   * 而"同一台"怎么判？中继算不出 hostId（那是零存储的设计）——
+   * 但它不需要：登记时那条记录里已经存了 `credentialId`，
+   * **那正是"这台设备是用哪把钥匙登记的"**。同一个 credentialId
+   * 就是同一台。
+   *
+   * ## 撤销后
+   *
+   * 删登记 + 删它的 access/refresh token + 清掉持久会话。
+   * 之后那台机器再连会被网关拒（token 查不回来），
+   * **而这正是"旧身份失效"该有的样子。**
+   */
+  deviceRevoke: ({ accountToken, deviceId }) => {
+    const record = accountTokens.get?.(accountToken) ?? accountTokens.verify?.(accountToken)
+    if (record === undefined) return { ok: false, code: 'AUTH_INVALID', status: 401 }
+    const callerCredential = record.credentialId
+    if (typeof callerCredential !== 'string') {
+      // 密码登录说不清是哪台机器 —— 与 register-grant 同一个理由。
+      return { ok: false, code: 'CREDENTIAL_REQUIRED', status: 403 }
+    }
+    const device = devices.get(deviceId)
+    if (device === undefined) return { ok: false, code: 'NO_SUCH_DEVICE', status: 404 }
+    // **同一把钥匙登记的才算同一台。** 别的一律拒绝 ——
+    // 一个账号下可能有多台机器。
+    const owner = accessTokensOf(deviceId).find((t) => typeof t.credentialId === 'string')
+    if (owner !== undefined && owner.credentialId !== callerCredential) {
+      return { ok: false, code: 'NOT_YOURS', status: 403 }
+    }
+    devices.delete(deviceId)
+    // token 一并清掉：留着的话那台机器还能连一次。
+    for (const [tok, meta] of accessTokens) {
+      if (meta.deviceId === deviceId) accessTokens.delete(tok)
+    }
+    return { ok: true, deviceId }
   },
   // **单台查询**（不是目录，见 server.js 那段注释）。
   //

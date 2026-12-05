@@ -215,7 +215,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, deviceRegisterGrant, serverInfo, log = () => {} } = {}) {
+export function createRelayServer({ login, register, passkey, admin, adminPage, deviceLookup, tunnelRouter, tunnelCreate, pageSessions, sessionForUserHandle, deviceRegisterGrant, deviceRevoke, serverInfo, log = () => {} } = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://placeholder')
     const path = url.pathname
@@ -308,6 +308,23 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       //
       // 两份判断一定会漂，而漂了之后页面会承诺中继做不到的事。
       const info = serverInfo?.()
+      // ── 撤销一台设备的登记（2026-12-05）───────────────────────
+      //
+      // 用途：host 要换 hostId 时，先把中继上那条旧登记"销账"。
+      // 没有它的话，旧登记会变成孤儿 —— 永远连不上，也不会自己消失。
+      //
+      // 鉴权靠**那把还没废的钥匙**（accountToken），中继由它反推
+      // credentialId，再核对这个 deviceId 是否属于同一把钥匙登记的。
+      if (req.method === 'DELETE' && path.startsWith('/api/webauthn/devices/') && deviceRevoke !== undefined) {
+        const deviceId = decodeURIComponent(path.slice('/api/webauthn/devices/'.length))
+        if (deviceId === '') return json(res, 400, { error: { code: 'INVALID_MESSAGE' } })
+        const header = req.headers.authorization ?? ''
+        const accountToken = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
+        if (accountToken === '') return json(res, 401, { error: { code: 'AUTH_REQUIRED' } })
+        const result = await deviceRevoke({ accountToken, deviceId })
+        if (!result.ok) return json(res, result.status ?? 400, { error: { code: result.code } })
+        return json(res, 200, { ok: true, deviceId: result.deviceId })
+      }
       if (req.method === 'GET' && path === '/api/webauthn/info' && info !== undefined) {
         return json(res, 200, {
           // **能力表** —— 与 hello.ack 里那份同源。

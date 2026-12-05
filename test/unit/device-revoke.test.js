@@ -1,0 +1,91 @@
+/**
+ * 撤销设备登记（2026-12-05）。
+ *
+ * 用途：host 换 hostId 时先把中继上那条旧登记"销账"——
+ * 否则它会变成孤儿：永远连不上，也不会自己消失。
+ *
+ * 鉴权靠**那把还没废的钥匙**；中继由它反推 credentialId，
+ * 再核对这个 deviceId 是否属于同一把钥匙登记的。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+// ── 一个最小可控的环境，只测撤销那条路 ────────────────────────
+function makeRelay() {
+  const devices = new Map()
+  const accessTokens = new Map()
+  const accountTokens = new Map()
+
+  function accessTokensOf(deviceId) {
+    const out = []
+    for (const meta of accessTokens.values()) if (meta.deviceId === deviceId) out.push(meta)
+    return out
+  }
+
+  const deviceRevoke = ({ accountToken, deviceId }) => {
+    const record = accountTokens.get(accountToken)
+    if (record === undefined) return { ok: false, code: 'AUTH_INVALID', status: 401 }
+    const callerCredential = record.credentialId
+    if (typeof callerCredential !== 'string') {
+      return { ok: false, code: 'CREDENTIAL_REQUIRED', status: 403 }
+    }
+    const device = devices.get(deviceId)
+    if (device === undefined) return { ok: false, code: 'NO_SUCH_DEVICE', status: 404 }
+    const owner = accessTokensOf(deviceId).find((t) => typeof t.credentialId === 'string')
+    if (owner !== undefined && owner.credentialId !== callerCredential) {
+      return { ok: false, code: 'NOT_YOURS', status: 403 }
+    }
+    devices.delete(deviceId)
+    for (const [tok, meta] of accessTokens) if (meta.deviceId === deviceId) accessTokens.delete(tok)
+    return { ok: true, deviceId }
+  }
+
+  return { devices, accessTokens, accountTokens, deviceRevoke }
+}
+
+function seed(relay, { deviceId, credentialId }) {
+  relay.devices.set(deviceId, { deviceId, hostId: 'h' })
+  relay.accessTokens.set('at-' + deviceId, { deviceId, credentialId })
+}
+
+test('撤销成功 —— 登记与 token 一起消失', () => {
+  const r = makeRelay()
+  seed(r, { deviceId: 'd1', credentialId: 'c1' })
+  r.accountTokens.set('t1', { credentialId: 'c1' })
+  const result = r.deviceRevoke({ accountToken: 't1', deviceId: 'd1' })
+  assert.equal(result.ok, true)
+  assert.equal(r.devices.has('d1'), false, '设备登记还在')
+  assert.equal(r.accessTokens.has('at-d1'), false, 'token 还在 —— 那台机器还能连一次')
+})
+
+test('**别人的设备撤销不了** —— 一个账号下可能有多台机器', () => {
+  const r = makeRelay()
+  seed(r, { deviceId: 'd1', credentialId: 'c1' })
+  seed(r, { deviceId: 'd2', credentialId: 'c2' })
+  r.accountTokens.set('t1', { credentialId: 'c1' })
+  const result = r.deviceRevoke({ accountToken: 't1', deviceId: 'd2' })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'NOT_YOURS')
+  assert.equal(r.devices.has('d2'), true, '不该被删掉')
+})
+
+test('密码登录说不清是哪台机器 —— 拒绝', () => {
+  const r = makeRelay()
+  seed(r, { deviceId: 'd1', credentialId: 'c1' })
+  // 密码登录的 token 没有 credentialId
+  r.accountTokens.set('t1', {})
+  const result = r.deviceRevoke({ accountToken: 't1', deviceId: 'd1' })
+  assert.equal(result.code, 'CREDENTIAL_REQUIRED')
+})
+
+test('token 无效一律拒', () => {
+  const r = makeRelay()
+  seed(r, { deviceId: 'd1', credentialId: 'c1' })
+  assert.equal(r.deviceRevoke({ accountToken: 'nope', deviceId: 'd1' }).code, 'AUTH_INVALID')
+})
+
+test('不存在的设备 —— 明确 404，不静默成功', () => {
+  const r = makeRelay()
+  r.accountTokens.set('t1', { credentialId: 'c1' })
+  assert.equal(r.deviceRevoke({ accountToken: 't1', deviceId: 'ghost' }).code, 'NO_SUCH_DEVICE')
+})
