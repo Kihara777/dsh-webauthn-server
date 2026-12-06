@@ -79,6 +79,24 @@ const activeCredentials = new ActiveCredentials()
 const tokens = new Map()
 
 async function login(body) {
+  // ## passkey 那条路要先分出来（2026-12-06 修）
+  //
+  // 原来这里第一件事就是查 email / password —— 而 `passkey/finish`
+  // 调过来时带的是 `{ passkeyAccount, credentialId }`，**没有那两个字段**。
+  //
+  // 于是它直接 400，**passkey 登录从第一天起就不可能成功**。
+  // 而它上面的断言（`finish` 里已经验过签名）本该是唯一的凭据。
+  if (typeof body?.passkeyAccount === 'string' && body.passkeyAccount !== '') {
+    const expiresAt = Date.now() + 7 * 24 * 3600 * 1000
+    const token = accountTokens.issue({
+      account: body.passkeyAccount,
+      expiresAt,
+      // **credentialId 一路带着** —— 它是「这个 token 来自哪把钥匙」的唯一来源。
+      ...(typeof body.credentialId === 'string' ? { credentialId: body.credentialId } : {}),
+    })
+    return { ok: true, account: body.passkeyAccount, token, expiresAt, displayName: body.passkeyAccount }
+  }
+
   const account = typeof body?.email === 'string' ? body.email.trim() : ''
   const password = typeof body?.password === 'string' ? body.password : ''
   if (!account || !password) return { ok: false, code: 'INVALID_MESSAGE', status: 400 }

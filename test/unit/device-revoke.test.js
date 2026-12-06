@@ -105,3 +105,23 @@ test('中继给转发的请求加客户端页面标记', async () => {
   // 最后追加我们自己的那一份
   assert.match(src, /out\.push\(\[CLIENT_PAGE_HEADER, '1'\]\)/, '没有追加真值')
 })
+
+// ## passkey 那条路不许被密码检查挡住（2026-12-06）
+//
+// `passkey/finish` 验完签名之后调 `login({ passkeyAccount, credentialId })`，
+// 而 `login()` 第一件事就是查 email / password —— 那两个字段根本不在。
+//
+// 于是它 400，**passkey 登录从第一天起就不可能成功**。
+test('login 先认 passkeyAccount，不要求密码', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8')
+  const at = src.indexOf('async function login(body)')
+  const block = src.slice(at, at + 1600)
+  // passkey 分支在密码检查之前
+  // **跳过注释**：那段注释里正写着 passkeyAccount 这个词。
+  const code = block.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  const passkeyAt = code.indexOf('passkeyAccount')
+  const passwordAt = code.indexOf('const password =')
+  assert.ok(passkeyAt > 0, '没有 passkey 分支')
+  assert.ok(passkeyAt < passwordAt, 'passkey 分支在密码检查之后 —— 会被它挡住')
+})
