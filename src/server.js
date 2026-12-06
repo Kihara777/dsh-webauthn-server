@@ -289,7 +289,11 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
       if (req.method === 'POST' && path === '/api/webauthn/devices/grant' && deviceRegisterGrant !== undefined) {
         const header = req.headers.authorization ?? ''
         const accountToken = header.startsWith('Bearer ') ? header.slice(7) : ''
-        const result = deviceRegisterGrant(accountToken)
+        // **hostId 由调用方带上来**（2026-12-06）：中继不查库，只做纯计算。
+        // 而它必须先读 body —— 不读的话 sockets 上残留的字节会污染下一个请求。
+        const body = await readBody(req)
+        const declaredHostId = body !== null && typeof body.hostId === 'string' ? body.hostId : undefined
+        const result = deviceRegisterGrant(accountToken, declaredHostId)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
         return json(res, 200, result)
       }

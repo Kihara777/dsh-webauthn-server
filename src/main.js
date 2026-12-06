@@ -13,6 +13,8 @@
  * 那一行日志出现，就证明地基成立；之后才值得往上砌 passkey。
  */
 import { createRelayServer } from './server.js'
+import { DeviceStore } from './device-store.js'
+import { userHandleForHostId } from './tunnel-router.js'
 import { Gateway } from './gateway.js'
 import { PasskeyService } from './passkey.js'
 import { RelaySessions } from './relay-sessions.js'
@@ -113,8 +115,23 @@ async function login(body) {
   return { ok: true, account: body?.passkeyAccount ?? account, token, expiresAt, displayName: account }
 }
 
-/** 设备表。**内存**，重启即失效 —— 探测阶段，不落盘。 */
-const devices = new Map()
+/**
+ * 登记表落盘的位置。环境变量优先，便于容器里挂一个卷。
+ *
+ * **不放进 Redis**：那一份存的是会话，可丢；这一份存的是身份，不可丢。
+ * 两者混在一起，就会在「会话过期」时连身份一起清掉。
+ */
+const DEVICE_STORE_PATH = process.env.DSH_DEVICE_STORE ?? './data/devices.json'
+
+/**
+ * 设备登记表 —— **落盘**（2026-12-06 改）。
+ *
+ * 它记的是「这台机器是谁」，不是「谁做了什么」。丢掉它意味着
+ * 所有 host 必须**重新绑定**，而那不是零存储该付出的代价。
+ *
+ * token / 会话 / 访问记录仍然只活在内存里。
+ */
+const devices = new DeviceStore(DEVICE_STORE_PATH)
 /** 按 deviceId 找它当前的 token 记录（撤销时核对归属用）。 */
 function accessTokensOf(deviceId) {
   const out = []
@@ -235,23 +252,35 @@ const inner = createRelayServer({
    * 返回 hostId：**它必须等于那把钥匙的 userName**。中继不替 host 决定
    * 自己叫什么，但会核对「你声称的 hostId 是不是这把钥匙指向的那一台」。
    */
-  deviceRegisterGrant: (accountToken) => {
+  /**
+   * 登记这台机器。
+   *
+   * ## **中继不知道 hostId，也不需要知道**（2026-12-06 改）
+   *
+   * 原来这里靠 `passkey.userHandleForCredential(credentialId)` 反推 ——
+   * 而那要中继存着公钥库。**它存不住**：中继是零存储的，
+   * 一重启库就空了，于是「重启后重新登录」变成了「重启后必须重绑」。
+   *
+   * 而她指出的正是这一层多余：
+   *
+   *     绑定是 host ↔ 钥匙 的事
+   *     中继要的只是**寻址** —— 把 client 引到哪台 host
+   *
+   * 所以：hostId 由 host 自己带上来（它当然知道），中继只校验
+   * **userHandle 确实是 sha256(hostId) 派生的那一个** —— 纯计算，
+   * 不需要任何存储。
+   *
+   * 「这把钥匙属于这台 host」由 host 自己验（它存着公钥）。
+   */
+  deviceRegisterGrant: (accountToken, declaredHostId) => {
     const record = accountTokens.get?.(accountToken) ?? accountTokens.verify?.(accountToken)
     if (record === undefined) return { ok: false, code: 'AUTH_INVALID', status: 401 }
-    // 账号 token 里带着 credentialId —— 由此反推 hostId，而不是让调用方自己说。
-    const credentialId = record.credentialId
-    if (typeof credentialId !== 'string') {
-      // 密码登录的 token 没有 credentialId。**这正是它的限制**：
-      // 密码登录不指向任何一把钥匙，也就说不清你要登记哪台机器。
-      return { ok: false, code: 'CREDENTIAL_REQUIRED', status: 403 }
+    // **hostId 必须由调用方给** —— 中继不会替它猜。
+    if (typeof declaredHostId !== 'string' || declaredHostId === '') {
+      return { ok: false, code: 'HOST_ID_REQUIRED', status: 400 }
     }
-    // **中继算不出 hostId** —— 它只有 userHandle。所以拿它去和在线 host 比对。
-    const userHandle = passkey.userHandleForCredential(credentialId)
-    if (userHandle === undefined) {
-      return { ok: false, code: 'NO_HOST_FOR_CREDENTIAL', status: 404 }
-    }
-    // **只交出 userHandle**。中继算不出 hostId —— 那正是零存储的设计，
-    // 而 host 自己知道自己的 hostId，不需要中继告诉它。
+    // 算一遍就够了，**不查任何库**。
+    const userHandle = userHandleForHostId(declaredHostId)
     return { ok: true, userHandle }
   },
   /**
