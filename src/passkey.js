@@ -30,6 +30,7 @@ import {
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { PasskeyStore } from './passkey-store.js'
 
 /** 挑战有效期。**短一点更安全**，但太短会让慢设备超时。 */
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
@@ -42,7 +43,7 @@ export class PasskeyService {
    * @param {string} options.origin 完整 origin（含端口），必须与页面一致。
    * @param {string} [options.rpName]
    */
-  constructor({ rpID, origin, rpName = 'DSH Remote' }) {
+  constructor({ rpID, origin, rpName = 'DSH Remote', storePath }) {
     this.rpID = rpID
     this.origin = origin
     this.rpName = rpName
@@ -50,8 +51,19 @@ export class PasskeyService {
     this.challenges = new Map()
     /** userHandle(base64url) → { credentials: [], createdAt } */
     this.users = new Map()
-    /** credentialId(base64url) → { userHandle, publicKey, counter, transports } */
-    this.credentials = new Map()
+    /**
+     * credentialId(base64url) → { userHandle, publicKey, counter, transports }
+     *
+     * ## **落盘**（2026-12-06）
+     *
+     * 它记的是「这台机器用哪把钥匙」，不是「谁做了什么」。
+     * 丢掉它的代价是**重新绑定**，而那不是零存储该付的账。
+     *
+     * `users` 与 `challenges` 仍然是内存的 —— 它们能从这里重建，或本就该过期。
+     */
+    this.credentials = storePath === undefined
+      ? new Map()
+      : new PasskeyStore(storePath)
   }
 
   #issueChallenge(kind) {

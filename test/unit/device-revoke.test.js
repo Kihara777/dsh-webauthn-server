@@ -149,3 +149,24 @@ test('DeviceStore.set 接受 (id, device) 与 (device)', async () => {
   const reloaded = new DeviceStore(path)
   assert.equal(reloaded.get('undefined'), undefined, '写进了 "undefined" 这个 key')
 })
+
+// ## passkey 凭据也要落盘（2026-12-06）
+//
+// 它记的是「这台机器用哪把钥匙」。丢掉它 = 所有 host 要重绑，
+// 而那不是零存储该付的账（零存储说的是不记行为，不是不记身份）。
+test('PasskeyStore 落盘并拒绝空 credentialId', async () => {
+  const { PasskeyStore } = await import('../../src/passkey-store.js')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { randomUUID } = await import('node:crypto')
+  const path = join(tmpdir(), `pk-${randomUUID()}.json`)
+
+  const s = new PasskeyStore(path)
+  s.set('CID1', { id: 'CID1', userHandle: 'UH', publicKey: 'PK', counter: 0 })
+  const reloaded = new PasskeyStore(path)
+  assert.equal(reloaded.get('CID1')?.publicKey, 'PK', '重启后读不回来')
+
+  // **不许静默写成 "undefined"** —— 那会让查询永远落空。
+  assert.throws(() => s.set(undefined, { id: 'x' }), TypeError)
+  assert.throws(() => s.set('', { id: 'x' }), TypeError)
+})

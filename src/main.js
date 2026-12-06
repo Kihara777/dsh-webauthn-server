@@ -202,7 +202,15 @@ async function register(body) {
   return { ok: true, tokens, sessionPersisted: issued.persisted }
 }
 
-const passkey = new PasskeyService({ rpID: RP_ID, origin: RP_ORIGIN })
+/**
+ * passkey 凭据落盘的位置。
+ *
+ * **不放进 Redis**：那一份存的是会话（可丢）；这一份存的是
+ * 「这台机器用哪把钥匙」（不可丢 —— 丢了要重绑）。
+ */
+const PASSKEY_STORE_PATH = process.env.DSH_PASSKEY_STORE ?? './data/passkey-credentials.json'
+
+const passkey = new PasskeyService({ rpID: RP_ID, origin: RP_ORIGIN, storePath: PASSKEY_STORE_PATH })
 
 /**
  * 反代把 `/passkey/*` 转到本服务（lighttpd 不会自动剥前缀）。
