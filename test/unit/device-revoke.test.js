@@ -125,3 +125,27 @@ test('login 先认 passkeyAccount，不要求密码', async () => {
   assert.ok(passkeyAt > 0, '没有 passkey 分支')
   assert.ok(passkeyAt < passwordAt, 'passkey 分支在密码检查之后 —— 会被它挡住')
 })
+
+// ## 签名必须与 Map 兼容（2026-12-06）
+//
+// `devices` 从 `new Map()` 换成 DeviceStore 时，我把它写成了 `set(device)`，
+// 而调用处是 `set(id, device)`。于是 key 落到 `"undefined"` 上 ——
+// 磁盘里出现 `"devices": { "undefined": {...} }`，
+// 而症状是「查不到 host（404）」，离真因很远。
+test('DeviceStore.set 接受 (id, device) 与 (device)', async () => {
+  const { DeviceStore } = await import('../../src/device-store.js')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { randomUUID } = await import('node:crypto')
+  const path = join(tmpdir(), `dev-${randomUUID()}.json`)
+
+  const s = new DeviceStore(path)
+  s.set('A', { deviceId: 'A', role: 'host' })
+  assert.equal(s.get('A')?.role, 'host', 'Map 风格的 set 没生效')
+  s.set({ deviceId: 'B', role: 'client' })
+  assert.equal(s.get('B')?.role, 'client', '单参数的 set 没生效')
+
+  // **key 不许是字面量 "undefined"** —— 那正是这次的症状。
+  const reloaded = new DeviceStore(path)
+  assert.equal(reloaded.get('undefined'), undefined, '写进了 "undefined" 这个 key')
+})

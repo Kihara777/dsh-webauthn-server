@@ -58,8 +58,23 @@ export class DeviceStore {
     return this.data.devices[deviceId]
   }
 
-  set(device) {
-    this.data.devices[device.deviceId] = device
+  /**
+   * 存一台设备。
+   *
+   * **签名与 Map 兼容**：`set(id, device)`。原来的调用处就是那么写的，
+   * 而我第一版写成了 `set(device)` —— 于是 key 落到 `"undefined"` 上，
+   * 查的时候永远查不到。而那症状是「查不到 host（404）」，离真因很远。
+   */
+  set(deviceId, device) {
+    // 只给一个参数时也能用 —— 从对象里取 id。
+    if (device === undefined) {
+      device = deviceId
+      deviceId = device?.deviceId
+    }
+    if (typeof deviceId !== 'string' || deviceId === '') {
+      throw new TypeError('DeviceStore.set 需要 deviceId')
+    }
+    this.data.devices[deviceId] = device
     this.#save()
     return device
   }
