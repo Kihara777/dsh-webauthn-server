@@ -66,6 +66,38 @@ export class PasskeyService {
       : new PasskeyStore(storePath)
   }
 
+  /**
+   * 收下一把钥匙（2026-12-07）。
+   *
+   * ## 与 `finishRegistration` 的区别
+   *
+   * 正常注册是「中继出 options → 浏览器碰钥匙 → 中继验 attestation」。
+   * 而在 A+B 的分工里，**绑定只发生在 host 那边**，中继不参与。
+   *
+   * 所以这把钥匙的中继侧记录由 host 在**首次连接**时交上来：
+   *
+   *     credentialId   哪把钥匙
+   *     publicKey      COSE 公钥（base64url）—— 验 assertion 要用
+   *     userHandle     从 hostId 派生（中继自己算的，不信 host 说的）
+   *
+   * **中继不验证这一份的真实性** —— 它验不了，也不该验：
+   * 「这把钥匙属于这台 host」是 host 的判断。中继用它只做一件事：
+   * **以后验登录，证明「登录的人是本人」**。
+   *
+   * 已存在时不覆盖 —— 公钥不该被一次连接悄悄换掉。
+   */
+  adoptCredential({ credentialId, publicKey, userHandle, transports = [] }) {
+    if (this.credentials.get(credentialId) !== undefined) return false
+    this.credentials.set(credentialId, {
+      id: credentialId,
+      userHandle,
+      publicKey,
+      counter: 0,
+      transports,
+    })
+    return true
+  }
+
   #issueChallenge(kind) {
     // 32 字节随机；base64url 是 WebAuthn 的线上编码。
     const challenge = randomBytes(32).toString('base64url')

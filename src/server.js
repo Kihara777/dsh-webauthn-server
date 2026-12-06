@@ -293,7 +293,9 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         // 而它必须先读 body —— 不读的话 sockets 上残留的字节会污染下一个请求。
         const body = await readBody(req)
         const declaredHostId = body !== null && typeof body.hostId === 'string' ? body.hostId : undefined
-        const result = deviceRegisterGrant(accountToken, declaredHostId)
+        // **钥匙由 host 交上来**：中继在绑定时不参与，所以第一次连接时收。
+        const keyMaterial = body !== null && typeof body.key === 'object' ? body.key : undefined
+        const result = deviceRegisterGrant(accountToken, declaredHostId, keyMaterial)
         if (!result.ok) return json(res, result.status ?? 401, { error: { code: result.code } })
         return json(res, 200, result)
       }

@@ -280,7 +280,7 @@ const inner = createRelayServer({
    *
    * 「这把钥匙属于这台 host」由 host 自己验（它存着公钥）。
    */
-  deviceRegisterGrant: (accountToken, declaredHostId) => {
+  deviceRegisterGrant: (accountToken, declaredHostId, keyMaterial) => {
     const record = accountTokens.get?.(accountToken) ?? accountTokens.verify?.(accountToken)
     if (record === undefined) return { ok: false, code: 'AUTH_INVALID', status: 401 }
     // **hostId 必须由调用方给** —— 中继不会替它猜。
@@ -289,6 +289,28 @@ const inner = createRelayServer({
     }
     // 算一遍就够了，**不查任何库**。
     const userHandle = userHandleForHostId(declaredHostId)
+
+    // ## **顺手把钥匙交给中继**（2026-12-07，她定的 A+B 合成）
+    //
+    // 绑定只在 host 那边发生 —— 中继不参与。而中继要验「登录的人是本人」，
+    // 就得有那把钥匙的公钥。
+    //
+    // 所以：**首次连接时由 host 交上来**，中继存一份（落盘，重启不丢）。
+    //
+    // 中继不判断这把钥匙"对不对" —— 它只负责**以后用它验登录**。
+    // 而那正是 passkey 的意义：证明「本人」。
+    if (keyMaterial !== undefined && typeof keyMaterial === 'object') {
+      const { credentialId, publicKey, transports } = keyMaterial
+      if (typeof credentialId === 'string' && typeof publicKey === 'string') {
+        passkey.adoptCredential({
+          credentialId,
+          publicKey,
+          userHandle,
+          transports: Array.isArray(transports) ? transports : [],
+        })
+      }
+    }
+
     return { ok: true, userHandle }
   },
   /**

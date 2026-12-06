@@ -170,3 +170,20 @@ test('PasskeyStore 落盘并拒绝空 credentialId', async () => {
   assert.throws(() => s.set(undefined, { id: 'x' }), TypeError)
   assert.throws(() => s.set('', { id: 'x' }), TypeError)
 })
+
+// ## 钥匙由 host 在首次连接时交上来（2026-12-07）
+//
+// 绑定只在 host 那边发生，中继不参与。而中继要验「登录的人是本人」，
+// 就得有那把钥匙的公钥。
+//
+// **中继不验证这一份的真实性** —— 它验不了，也不该验：
+// 「这把钥匙属于这台 host」是 host 的判断。
+test('adoptCredential 存下公钥，且不覆盖已存在的', async () => {
+  const { PasskeyService } = await import('../../src/passkey.js')
+  const svc = new PasskeyService({ rpID: 'localhost', origin: 'http://localhost' })
+  assert.equal(svc.adoptCredential({ credentialId: 'C1', publicKey: 'PK1', userHandle: 'UH' }), true)
+  assert.equal(svc.credentials.get('C1').publicKey, 'PK1')
+  // **已存在的公钥不许被悄悄换掉**
+  assert.equal(svc.adoptCredential({ credentialId: 'C1', publicKey: 'PK2', userHandle: 'UH' }), false)
+  assert.equal(svc.credentials.get('C1').publicKey, 'PK1')
+})
