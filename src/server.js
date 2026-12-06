@@ -30,6 +30,7 @@
  * 返回 500 或坏 JSON 都会让客户端整个失败，而不是「少一个 provider」。
  */
 import { createServer } from 'node:http'
+import { userHandleForHostId } from './tunnel-router.js'
 import { readFile } from 'node:fs/promises'
 
 /** 端点前缀。客户端硬编码 `/api/v1/...`，改不了。 */
@@ -460,6 +461,31 @@ export function createRelayServer({ login, register, passkey, admin, adminPage, 
         }
 
         if (action === 'begin') {
+          // ## **先收钥匙，再出 challenge**（2026-12-07 修顺序）
+          //
+          // 之前 `adoptCredential` 放在 `devices/grant` 里，而 host 的
+          // 调用顺序是 `login/finish` → `grant` —— **finish 在收钥匙之前**，
+          // 于是它永远查不到，永远 UNKNOWN_CREDENTIAL。
+          //
+          // 而 `begin` 是这条链上最早的入口：那时还没验，只是"我来登录"。
+          // 趁这时把 host 带来的那把钥匙收下，`finish` 才有东西可验。
+          //
+          // **中继不验证这一份的真实性** —— 「这把钥匙属于这台 host」
+          // 是 host 的判断。中继用它只做一件事：证明「登录的人是本人」。
+          const adopted = body?.key
+          if (adopted !== null && typeof adopted === 'object'
+            && typeof adopted.credentialId === 'string'
+            && typeof adopted.publicKey === 'string') {
+            passkey.adoptCredential({
+              credentialId: adopted.credentialId,
+              publicKey: adopted.publicKey,
+              // **userHandle 由中继自己算** —— 不信 host 报的。
+              userHandle: typeof adopted.hostId === 'string'
+                ? userHandleForHostId(adopted.hostId)
+                : (typeof adopted.userHandle === 'string' ? adopted.userHandle : ''),
+              transports: Array.isArray(adopted.transports) ? adopted.transports : [],
+            })
+          }
           const { options } = await passkey.beginLogin()
           return json(res, 200, options)
         }
